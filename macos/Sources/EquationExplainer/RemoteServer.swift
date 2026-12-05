@@ -112,6 +112,7 @@ final class RemoteServer: ObservableObject {
     private var conns: [ObjectIdentifier: RemoteConnection] = [:]
     private var streams: [ObjectIdentifier: RemoteConnection] = [:]
     private var heartbeat: Timer?
+    private var anyPort = false
 
     init(dataDir: URL, webRoot: URL, persist: Bool) {
         self.dataDir = dataDir
@@ -178,7 +179,7 @@ final class RemoteServer: ObservableObject {
             params.includePeerToPeer = false
             params.allowLocalEndpointReuse = true
             let l: NWListener
-            if let p = NWEndpoint.Port(rawValue: Self.preferredPort), let fixed = try? NWListener(using: params, on: p) { l = fixed } else { l = try NWListener(using: params) }
+            if !anyPort, let p = NWEndpoint.Port(rawValue: Self.preferredPort), let fixed = try? NWListener(using: params, on: p) { l = fixed } else { l = try NWListener(using: params) }
             l.service = NWListener.Service(name: computerName, type: Self.service)
             l.newConnectionHandler = { [weak self] c in MainActor.assumeIsolated { self?.accept(c) } }
             l.stateUpdateHandler = { [weak self] st in MainActor.assumeIsolated { self?.listenerState(st) } }
@@ -218,6 +219,13 @@ final class RemoteServer: ObservableObject {
                 }
             }
         case .failed(let e):
+            if case .posix(.EADDRINUSE) = e, !anyPort { // the usual port is taken (another copy of the app): any port will do
+                anyPort = true
+                listener?.cancel()
+                listener = nil
+                start()
+                return
+            }
             problem = "The phone link stopped: \(e.localizedDescription)"
             listener?.cancel()
             listener = nil

@@ -556,11 +556,11 @@ EE.phone = (() => {
   // ------------------------------------------------------------ taps
   function onClick(e) {
     const btn = e.target.closest('[data-act]');
-    if (!btn) return;
+    if (!btn) { tapAnchor(e); return; }
     const tid = btn.dataset.thread;
     switch (btn.dataset.act) {
       case 'open': cmd('open', { threadId: tid }).catch(() => {}); break;
-      case 'goto': st.pane = tid; showPane(tid); cmd('pane', { threadId: tid }).catch(() => {}); break;
+      case 'goto': goPane(tid); break;
       case 'close': cmd('close', { threadId: tid }).catch(() => {}); break;
       case 'stop': cmd('stop', { cardId: btn.dataset.card }).catch(() => {}); break;
       case 'rate': cmd('rate', { cardId: btn.dataset.card, n: Number(btn.dataset.n) }).catch(() => {}); break;
@@ -569,6 +569,42 @@ EE.phone = (() => {
       case 'reader-prev': cmd('readerStep', { dir: -1 }).catch(() => {}); break;
       default: break;
     }
+  }
+
+  function goPane(tid) {
+    st.pane = tid;
+    st.swipedAt = Date.now();
+    st.macPane = tid;
+    showPane(tid);
+    renderDots();
+    renderComposer(true);
+    cmd('pane', { threadId: tid }).catch(() => {});
+  }
+
+  /** Tapping underlined text (a side question's quote) opens that side question, or moves to it if it is open — as a click does on the Mac. */
+  function tapAnchor(e) {
+    const sel = getSelection();
+    if (!st.board || (sel && !sel.isCollapsed)) return;
+    const tid = anchorAt(e.clientX, e.clientY);
+    if (!tid) return;
+    if (st.board.openPath.includes(tid)) goPane(tid);
+    else cmd('open', { threadId: tid }).catch(() => {});
+  }
+
+  function anchorAt(x, y) {
+    const pos = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+    if (!pos) return null;
+    const node = pos.startContainer.nodeType === 1 ? pos.startContainer : pos.startContainer.parentElement;
+    const body = node && node.closest('.card-body, .pdf-text');
+    const holder = body && body.closest('[data-card]');
+    if (!holder) return null;
+    // a passage highlighted inside the one being read wins over it
+    const ps = M.piecesOn(st.board, holder.dataset.card).sort((p, q) => (p.t.anchor.para != null) - (q.t.anchor.para != null));
+    for (const { t, a } of ps) {
+      const r = A.rangeFor(body, a);
+      if (r && r.isPointInRange(pos.startContainer, pos.startOffset)) return t.id;
+    }
+    return null;
   }
 
   function boot() {

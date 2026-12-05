@@ -96,12 +96,17 @@ final class Link: NSObject, ObservableObject {
     /// Pair by typing the code, with a Mac found on the Wi-Fi: its certificate is trusted on first use.
     func pair(service name: String, code: String) async {
         problem = nil
-        guard let (host, port) = await resolve(service: name) else { problem = "Could not find \(name) on this Wi-Fi."; return }
+        // IPv4 first: a Mac on Ethernet often answers Bonjour with an IPv6 link-local address, which needs its scope
+        var found = await resolve(service: name, ipv4: true)
+        if found == nil { found = await resolve(service: name, ipv4: false) }
+        guard let (host, port) = found, let url = Self.url(host: host, port: port) else {
+            problem = "Could not find \(name) on this network."; return
+        }
         trustOnFirstUse = true
         seenFingerprint = nil
         defer { trustOnFirstUse = false }
         do {
-            _ = try await request("GET", "v1/hello", base: URL(string: "https://\(host):\(port)")!, auth: false)
+            _ = try await request("GET", "v1/hello", base: url, auth: false, timeout: 8)
         } catch {
             problem = "Could not reach \(name): \(error.localizedDescription)"
             return
@@ -154,9 +159,16 @@ final class Link: NSObject, ObservableObject {
         if let b = base?.host { hosts.append(b) }
         hosts += [p.host] + p.ips
         var seen = Set<String>()
-        return hosts.filter { !$0.isEmpty && seen.insert($0).inserted }.compactMap { h in
-            URL(string: "https://\(h.contains(":") && !h.hasPrefix("[") ? "[\(h)]" : h):\(p.port)")
+        return hosts.filter { !$0.isEmpty && seen.insert($0).inserted }.compactMap { Self.url(host: $0, port: p.port) }
+    }
+
+    /// https://host:port, with an IPv6 address bracketed and its scope (fe80::1%en0) kept, percent-encoded.
+    static func url(host: String, port: Int) -> URL? {
+        var h = host
+        if h.contains(":") && !h.hasPrefix("[") {
+            h = "[" + h.replacingOccurrences(of: "%25", with: "%").replacingOccurrences(of: "%", with: "%25") + "]"
         }
+        return URL(string: "https://\(h):\(port)")
     }
 
     // MARK: Bonjour: Macs with the link on
@@ -174,25 +186,25 @@ final class Link: NSObject, ObservableObject {
 
     func stopBrowsing() { browser?.cancel(); browser = nil }
 
-    private func resolve(service name: String) async -> (String, Int)? {
+    private func resolve(service name: String, ipv4: Bool) async -> (String, Int)? {
         await withCheckedContinuation { (cont: CheckedContinuation<(String, Int)?, Never>) in
-            let c = NWConnection(to: .service(name: name, type: "_eeboard._tcp", domain: "local.", interface: nil), using: .tcp)
+            let params = NWParameters.tcp
+            if ipv4, let ip = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
+            let c = NWConnection(to: .service(name: name, type: "_eeboard._tcp", domain: "local.", interface: nil), using: params)
             var done = false
             let finish = { (r: (String, Int)?) in if !done { done = true; c.cancel(); cont.resume(returning: r) } }
             c.stateUpdateHandler = { st in
                 switch st {
                 case .ready:
                     if case let .hostPort(host, port)? = c.currentPath?.remoteEndpoint {
-                        var h = "\(host)"
-                        if let i = h.firstIndex(of: "%") { h = String(h[..<i]) }
-                        finish((h, Int(port.rawValue)))
+                        finish(("\(host)", Int(port.rawValue)))
                     } else { finish(nil) }
                 case .failed, .cancelled: finish(nil)
                 default: break
                 }
             }
             c.start(queue: .main)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { finish(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (ipv4 ? 4 : 6)) { finish(nil) }
         }
     }
 

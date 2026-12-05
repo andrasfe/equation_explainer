@@ -556,7 +556,7 @@ EE.phone = (() => {
   // ------------------------------------------------------------ taps
   function onClick(e) {
     const btn = e.target.closest('[data-act]');
-    if (!btn) { tapAnchor(e); return; }
+    if (!btn) return; // taps on text: see onTap
     const tid = btn.dataset.thread;
     switch (btn.dataset.act) {
       case 'open': cmd('open', { threadId: tid }).catch(() => {}); break;
@@ -579,6 +579,17 @@ EE.phone = (() => {
     renderDots();
     renderComposer(true);
     cmd('pane', { threadId: tid }).catch(() => {});
+  }
+
+  // iOS sends no click for a tap on plain text (nothing there is "clickable"), so a tap is a short, still touch
+  let down = null;
+  function onDown(e) { down = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; }
+  function onUp(e) {
+    const d = down;
+    down = null;
+    if (!d || !e.isPrimary || Date.now() - d.t > 450 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) return;
+    if (e.target.closest('[data-act], button, a, input, textarea')) return;
+    setTimeout(() => tapAnchor(e), 0); // after the tap has settled any selection
   }
 
   /** Tapping underlined text (a side question's quote) opens that side question, or moves to it if it is open — as a click does on the Mac. */
@@ -612,6 +623,9 @@ EE.phone = (() => {
     let t = null;
     host.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(onSwipe, 110); }, { passive: true });
     host.addEventListener('click', onClick);
+    host.addEventListener('pointerdown', onDown, { passive: true });
+    host.addEventListener('pointerup', onUp, { passive: true });
+    host.addEventListener('pointercancel', () => { down = null; }, { passive: true });
     $('btn-boards').addEventListener('click', showBoards);
     $('sel-ask').addEventListener('click', openAsk);
     // keep the highlight's anchor when the tap on "ask" clears the selection

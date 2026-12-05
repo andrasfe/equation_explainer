@@ -1,0 +1,256 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		EE0000000000000000000101 /* BoardRemoteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000001 /* BoardRemoteApp.swift */; };
+		EE0000000000000000000102 /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000002 /* Link.swift */; };
+		EE0000000000000000000103 /* BoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000003 /* BoardView.swift */; };
+		EE0000000000000000000104 /* PairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000004 /* PairView.swift */; };
+		EE0000000000000000000105 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000005 /* Assets.xcassets */; };
+		EE0000000000000000000106 /* web in Resources */ = {isa = PBXBuildFile; fileRef = EE0000000000000000000006 /* web */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		EE0000000000000000000001 /* BoardRemoteApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardRemoteApp.swift; sourceTree = "<group>"; };
+		EE0000000000000000000002 /* Link.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Link.swift; sourceTree = "<group>"; };
+		EE0000000000000000000003 /* BoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardView.swift; sourceTree = "<group>"; };
+		EE0000000000000000000004 /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
+		EE0000000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		EE0000000000000000000006 /* web */ = {isa = PBXFileReference; lastKnownFileType = folder; name = web; path = ../shared/web; sourceTree = SOURCE_ROOT; };
+		EE0000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		EE0000000000000000000008 /* Blackboard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Blackboard.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EE0000000000000000000201 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		EE0000000000000000000301 = {
+			isa = PBXGroup;
+			children = (
+				EE0000000000000000000302 /* BoardRemote */,
+				EE0000000000000000000006 /* web */,
+				EE0000000000000000000303 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EE0000000000000000000302 /* BoardRemote */ = {
+			isa = PBXGroup;
+			children = (
+				EE0000000000000000000001 /* BoardRemoteApp.swift */,
+				EE0000000000000000000002 /* Link.swift */,
+				EE0000000000000000000003 /* BoardView.swift */,
+				EE0000000000000000000004 /* PairView.swift */,
+				EE0000000000000000000005 /* Assets.xcassets */,
+				EE0000000000000000000007 /* Info.plist */,
+			);
+			path = BoardRemote;
+			sourceTree = "<group>";
+		};
+		EE0000000000000000000303 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				EE0000000000000000000008 /* Blackboard.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EE0000000000000000000401 /* BoardRemote */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EE0000000000000000000601 /* Build configuration list for PBXNativeTarget "BoardRemote" */;
+			buildPhases = (
+				EE0000000000000000000501 /* Sources */,
+				EE0000000000000000000201 /* Frameworks */,
+				EE0000000000000000000502 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BoardRemote;
+			productName = BoardRemote;
+			productReference = EE0000000000000000000008 /* Blackboard.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE0000000000000000000701 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					EE0000000000000000000401 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = EE0000000000000000000602 /* Build configuration list for PBXProject "BoardRemote" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = EE0000000000000000000301;
+			productRefGroup = EE0000000000000000000303 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EE0000000000000000000401 /* BoardRemote */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		EE0000000000000000000502 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EE0000000000000000000105 /* Assets.xcassets in Resources */,
+				EE0000000000000000000106 /* web in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		EE0000000000000000000501 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EE0000000000000000000101 /* BoardRemoteApp.swift in Sources */,
+				EE0000000000000000000102 /* Link.swift in Sources */,
+				EE0000000000000000000103 /* BoardView.swift in Sources */,
+				EE0000000000000000000104 /* PairView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		EE0000000000000000000801 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		EE0000000000000000000802 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		EE0000000000000000000803 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BoardRemote/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.equationexplainer.remote;
+				PRODUCT_NAME = Blackboard;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		EE0000000000000000000804 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BoardRemote/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.equationexplainer.remote;
+				PRODUCT_NAME = Blackboard;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		EE0000000000000000000601 /* Build configuration list for PBXNativeTarget "BoardRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE0000000000000000000803 /* Debug */,
+				EE0000000000000000000804 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EE0000000000000000000602 /* Build configuration list for PBXProject "BoardRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE0000000000000000000801 /* Debug */,
+				EE0000000000000000000802 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EE0000000000000000000701 /* Project object */;
+}

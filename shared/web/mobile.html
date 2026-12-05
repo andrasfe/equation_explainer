@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#253129">
+<title>Blackboard</title>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="css/board.css">
+<link rel="stylesheet" href="css/mobile.css">
+</head>
+<body class="phone">
+<header id="bar">
+  <button id="btn-boards" class="bar-btn" aria-label="Boards">☰</button>
+  <div id="bar-title" class="chalk-title">connecting…</div>
+  <span id="link" class="link-dot" title="Link to the Mac"></span>
+</header>
+<div id="banner" hidden></div>
+<main id="panes" aria-live="polite"></main>
+<nav id="dots" aria-hidden="true"></nav>
+<div id="selbar" hidden>
+  <span id="sel-quote"></span>
+  <button id="sel-ask" class="chalk-btn primary">ask ↳</button>
+</div>
+<footer id="composer">
+  <div class="cmp-modes"><button data-mode="explain" class="on">explain</button><button data-mode="compute">compute</button></div>
+  <div class="cmp-row">
+    <textarea id="cmp-input" rows="1" placeholder="Write on the board…" spellcheck="false" autocomplete="off" autocapitalize="sentences"></textarea>
+    <button id="cmp-send" class="send-btn" aria-label="Write it on the board">write ↵</button>
+  </div>
+</footer>
+<div id="sheet" hidden></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/contrib/mhchem.min.js"></script>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/highlight.min.js"></script>
+<script src="vendor/dagre.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/render.js"></script>
+<script src="js/diagram.js"></script>
+<script src="js/model.js"></script>
+<script src="js/anchors.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/mobile.js"></script>
+</body>
+</html>

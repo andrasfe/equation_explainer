@@ -50,11 +50,17 @@ struct EquationExplainerApp: App {
         }
         .defaultSize(width: 1480, height: 940)
         .commands { BoardCommands(model: model) }
+
+        Window("Phone Link", id: "phone-link") {
+            PhoneLinkView(remote: model.remote).preferredColorScheme(.dark)
+        }
+        .windowResizability(.contentSize)
     }
 }
 
 struct BoardCommands: Commands {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -94,6 +100,8 @@ struct BoardCommands: Commands {
             Divider()
             Button("Confidential Board (LM Studio Only)") { model.web.command("confidential") }
                 .keyboardShortcut("p", modifiers: [.command, .option])
+            Button("Phone Link…") { openWindow(id: "phone-link") }
+                .keyboardShortcut("i", modifiers: [.command, .option])
             Button("Model & Runtime…") { model.web.command("config") }
             Button("Open .env") { model.openEnv() }
             Button("Reveal Boards Folder") { model.revealBoardsFolder() }

@@ -1,6 +1,6 @@
 # `make run`, `make test` and `make selftest` pick the app for this OS; the mac-* and linux-* targets are explicit.
 UNAME := $(shell uname -s)
-.PHONY: run test selftest app dev clean env mac-app mac-run mac-test mac-selftest linux-setup linux-run linux-test linux-selftest linux-install linux-uninstall help
+.PHONY: run test selftest app dev clean env mac-app mac-run mac-test mac-selftest ios-open ios-sim linux-setup linux-run linux-test linux-selftest linux-install linux-uninstall help
 
 ifeq ($(UNAME),Darwin)
 run: mac-run
@@ -28,6 +28,18 @@ mac-selftest: mac-app ## drive the macOS app end to end against your configured 
 	rm -rf /tmp/ee-selftest && mkdir -p /tmp/ee-selftest
 	EE_BOARDS_DIR=/tmp/ee-selftest/boards "build/Equation Explainer.app/Contents/MacOS/EquationExplainer" --selftest /tmp/ee-selftest
 	@grep -E "PASS|FAIL|ALL|SOME" /tmp/ee-selftest/log.txt
+
+# ---- iPhone (the phone link's app, in ios/; see ios/README.md)
+ios-open:       ## open the iPhone app in Xcode (pick your team, plug in the phone, Run)
+	open ios/BoardRemote.xcodeproj
+
+ios-sim:        ## build the iPhone app and run it in the iOS Simulator
+	cd ios && xcodebuild -project BoardRemote.xcodeproj -scheme BoardRemote -configuration Debug -sdk iphonesimulator \
+	  -destination 'generic/platform=iOS Simulator' -derivedDataPath ../build/ios-dd build | tail -1
+	open -a Simulator
+	xcrun simctl boot "$$(xcrun simctl list devices available | grep -m1 -o 'iPhone[^(]*' | sed 's/ *$$//')" 2>/dev/null || true
+	xcrun simctl install booted build/ios-dd/Build/Products/Debug-iphonesimulator/Blackboard.app
+	xcrun simctl launch booted dev.equationexplainer.remote
 
 # ---- Linux (Python + GTK4 + WebKitGTK in linux/)
 linux-setup:    ## install missing GTK/WebKitGTK packages (apt) and check WebKit's sandbox; no-op once done

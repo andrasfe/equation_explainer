@@ -140,6 +140,21 @@ You can also **read a PDF paper** on the board and highlight its passages the sa
   Panes start at the default size, which is 100% until you change it with **make N% the default for panes** in the
   **Aa** panel. Each pane's size is saved with the board. ⌥⌘= / ⌥⌘− / ⌥⌘0 (or pinch) zoom the whole window. Click ⤢ on
   any displayed equation for a magnifying lens.
+- **Your iPhone as a second board (macOS for now).** The Blackboard app on the phone shows the board open on the
+  Mac, one pane at a time. Swipe left and right between the original, the paper and the side questions, and the
+  Mac moves to the same pane. What you type on the phone appears in the Mac's composer as you type it, and the
+  other way round. Highlight any text or part of a paper to ask about it, and tap a side question to open it. The
+  **‹ ›** in a passage's header read the next or previous passage. **☰** lists the Mac's boards. The Mac does all
+  the work: answers come from its model (a confidential board still only from LM Studio) and stream onto both
+  screens.
+  - **Board ▸ Phone Link…** (`⌥⌘I`) turns the link on. It is off until then. Point the phone's Camera at the QR
+    code there to pair, or pick the Mac in the app and type the 6-digit code. The code works once.
+  - **Same local network only.** Only a device on the same Wi-Fi or local network as the Mac gets a connection.
+    The internet, VPN and tunnel addresses are refused. The link is encrypted (TLS with the Mac's own certificate,
+    which the phone pins when it pairs). Each phone needs its own pairing, and you can forget a phone in the same
+    window.
+  - The app is installed from Xcode, with no App Store: see [ios/README.md](ios/README.md). Safari works too, at
+    the address the Phone Link window shows: accept the certificate warning once and type the code.
 - **Chalk look.** Slate texture, a wooden frame and handwritten fonts: on macOS the system faces (Chalkboard SE,
   Chalkduster, Bradley Hand, Noteworthy, Marker Felt), elsewhere OFL faces bundled in `shared/web/fonts` (Patrick
   Hand, Architects Daughter, Gloria Hallelujah, Shadows Into Light, Gochi Hand, Fredericka the Great). **Aa** at the top
@@ -211,6 +226,7 @@ To run everything on OpenRouter (explanations, summaries, diagrams and the level
 | boards (one JSON file each) | `~/Library/Application Support/EquationExplainer/Boards` | `~/.local/share/EquationExplainer/Boards` |
 | PDF papers opened on boards | `Boards/papers` (one copy per file, named by its content) | same |
 | learner profile and your notes | next to the Boards folder, written owner-only (0600) | same |
+| phone link: certificate and paired phones (token hashes only) | `…/EquationExplainer/remote`, owner-only | (macOS only for now) |
 | managed Python environment | `…/EquationExplainer/pyenv` | `…/EquationExplainer/pyenv` |
 
 `EE_DATA_DIR` moves the whole folder, `EE_BOARDS_DIR` only the boards, `EE_ENV_FILE` points at another
@@ -236,6 +252,7 @@ macOS uses ⌘, Linux uses Ctrl; the tooltips in the app show the right one.
 | confidential board (LM Studio only) on / off | `⌥⌘P` | `Ctrl+Alt+P` |
 | current pane: larger / smaller / default text size | `⌘=` / `⌘−` / `⌘0` | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
 | whole window: zoom in / out / actual size | `⌥⌘=` / `⌥⌘−` / `⌥⌘0` | `Ctrl+Alt+=` / `Ctrl+Alt+-` / `Ctrl+Alt+0` |
+| phone link (pair an iPhone, see who is connected) | `⌥⌘I` | |
 | write / new line | `Enter` / `Shift+Enter` (`⌘Enter` runs in python mode, saves a note) | same with `Ctrl+Enter` |
 
 ## Development

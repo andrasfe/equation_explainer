@@ -3,7 +3,7 @@
  * question → drill deeper → run Python → compute mode → close back to the
  * original → reload from disk → reopen a branch → summarize the board →
  * draw a circuit diagram → read a PDF paper and ask about a highlighted passage → read it passage by passage →
- * a text size per pane → a confidential board that only LM Studio answers.
+ * a text size per pane → a confidential board that only LM Studio answers → a paired phone on the phone link.
  * opts.prompt replaces the first question; opts.pdf (a path) replaces the built-in one-page paper.
  */
 EE.selfTest = async function selfTest(opts = {}) {
@@ -792,6 +792,63 @@ EE.selfTest = async function selfTest(opts = {}) {
     assert(!JSON.stringify(app.learnerContext(EE.model.newBoard(), null)).includes(SECRET), 'another board\'s prompt would include the confidential board');
     await snap('14-confidential');
     return { model: card.model, offered: offered.length, viaOther: viaOther && viaOther.model };
+  });
+
+  await step('phone link: a paired phone sees the board, types live, swipes panes, asks about a highlight', async () => {
+    if (!B.isNative || EE.util.IS_MAC === false) return { skipped: 'the phone link is in the Mac app' };
+    const probe = (action, extra = {}) => B.call('selftest', { event: 'remoteProbe', action, ...extra });
+    const events = [];
+    const pull = async () => { const r = await probe('events'); events.push(...(r.events || [])); return r; };
+    const seen = (pred) => events.some(pred);
+    const until = async (pred, ms, what) => { const end = Date.now() + ms; while (Date.now() < end) { await pull(); if (pred()) return; await sleep(250); } throw new Error('timed out waiting for ' + what); };
+    app.closeAll();
+    app.newBoard();
+    const board = S.board;
+    try {
+      const p = await probe('start');
+      assert(p.unauthorized === 401 && p.wrongCode === 403 && p.paired === 200 && p.hasToken && p.pinned,
+        'pairing: ' + JSON.stringify(p));
+      assert(/^eeboard:\/\/pair\?/.test(p.pairingURL) && /fp=[0-9a-f]{64}/.test(p.pairingURL), 'the QR link: ' + p.pairingURL);
+      await until(() => seen((e) => e.type === 'state' && e.board && e.board.id === board.id), 10000, 'the board on the phone');
+      // typing on the phone shows in the Mac's composer as it is typed
+      let r = await probe('cmd', { name: 'draft', args: { boardId: board.id, threadId: 'root', text: 'What is a qubit' } });
+      assert(r.status === 200, 'draft: ' + JSON.stringify(r));
+      const ta = app.cols.get('root').composer.ta;
+      assert(ta.value === 'What is a qubit', 'the Mac composer shows: ' + JSON.stringify(ta.value));
+      // and typing on the Mac shows on the phone
+      ta.value = 'What is a qubit, in one line?';
+      ta.dispatchEvent(new Event('input'));
+      await until(() => seen((e) => e.view && e.view.drafts && e.view.drafts.root === 'What is a qubit, in one line?'), 5000, 'the Mac draft on the phone');
+      // write on the board from the phone: the Mac answers, the phone watches it stream in
+      r = await probe('cmd', { name: 'send', args: { boardId: board.id, threadId: 'root', text: 'What is a qubit, in one line?' } });
+      assert(r.status === 200 && board.threads.root.cards.length === 2 && ta.value === '', 'send: ' + JSON.stringify(r));
+      await idle();
+      const answer = board.threads.root.cards[1];
+      await until(() => seen((e) => e.cards && e.cards[answer.id] && e.cards[answer.id].status === 'done'), 10000, 'the finished answer on the phone');
+      const streamed = events.filter((e) => e.cards && e.cards[answer.id] && e.cards[answer.id].status === 'streaming').length;
+      // highlight on the phone (here: the same capture the phone makes) and ask about it
+      await settle();
+      const body = app.findCardEl(answer.id).querySelector('.card-body');
+      const full = EE.anchors.visibleText(body);
+      const word = (full.match(/qubit/i) || [full.trim().split(/\s+/)[0]])[0];
+      const range = EE.anchors.rangeFor(body, { start: 0, end: 0, quote: word });
+      const anchor = EE.anchors.capture(body, range, answer.id);
+      r = await probe('cmd', { name: 'ask', args: { boardId: board.id, anchor, question: 'Say that more simply.' } });
+      const tid = r.result && r.result.threadId;
+      assert(r.status === 200 && tid && board.openPath.includes(tid) && app.currentPane() === tid, 'ask: ' + JSON.stringify(r));
+      await until(() => seen((e) => e.board && e.board.openPath.includes(tid) && e.view.pane === tid), 5000, 'the new pane on the phone');
+      await idle();
+      // swipe back to the original on the phone: the Mac follows
+      r = await probe('cmd', { name: 'pane', args: { boardId: board.id, threadId: 'root' } });
+      assert(r.status === 200 && app.currentPane() === 'root', 'the Mac did not follow the swipe');
+      // a command for a board the Mac has left is refused, not run on the wrong board
+      r = await probe('cmd', { name: 'send', args: { boardId: 'b-elsewhere', threadId: 'root', text: 'x' } });
+      assert(r.status === 409, 'a stale board was not refused: ' + JSON.stringify(r));
+      await snap('16-phone-link');
+      return { port: p.port, events: events.length, streamed, thread: tid };
+    } finally {
+      await probe('stop').catch(() => {});
+    }
   });
 
   await step('level-set button folds new ratings into the profile', async () => {

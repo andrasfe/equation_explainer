@@ -638,6 +638,31 @@
     renderLessons();
     renderRecap();
     document.body.classList.toggle('has-branches', path.length > 1);
+    remoteChanged();
+  }
+  const remoteChanged = () => { if (EE.remote) EE.remote.changed(); };
+
+  // ------------------------------------------------------------ what the phone link needs from the board
+  /** Text typed on the phone, shown in the Mac's composer for that thread as it is typed. */
+  function setDraft(threadId, text) {
+    const c = cols.get(threadId);
+    if (text) S.drafts.set(threadId, text); else S.drafts.delete(threadId);
+    if (c && c.composer.ta && c.composer.ta.value !== text) {
+      c.composer.ta.value = text;
+      c.composer.ta.dispatchEvent(new Event('input'));
+    }
+  }
+  function rateCard(cardId, n) {
+    const b = S.board;
+    const f = b && M.findCard(b, cardId);
+    if (!f || f.card.role !== 'assistant') return false;
+    f.card.rating = Math.max(1, Math.min(10, Math.round(Number(n))));
+    f.card.ratedAt = Date.now();
+    touch(f.card);
+    save(b);
+    render();
+    updateLevelChip();
+    return true;
   }
 
   function buildColumn(threadId, i) {
@@ -978,7 +1003,7 @@
       send_(threadId, text, mode());
     }
     ta.value = S.drafts.get(threadId) || '';
-    ta.addEventListener('input', () => { S.drafts.set(threadId, ta.value); autosize(); updatePreview(); });
+    ta.addEventListener('input', () => { S.drafts.set(threadId, ta.value); autosize(); updatePreview(); remoteChanged(); });
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); return; }
       if (e.key === 'Enter' && !e.shiftKey && mode() !== 'python' && !e.isComposing) { e.preventDefault(); submit(); return; }
@@ -2537,13 +2562,13 @@
       el('div', { class: 'paper-row' }, input, go));
     const submit = () => {
       const q = input.value.trim();
-      const b = S.board;
-      if (!q || !b.pdf) return;
+      if (!q || !S.board.pdf) return;
       input.value = '';
-      const c = cols.get('root');
-      askAbout({ cardId: 'pdf', start: 0, end: 0, quote: 'the whole paper', llmText: `the paper "${paperOf(b).title}"`,
-        partial: [], context: '', page: c && c.pdf ? c.pdf.currentPage() : 1 }, q);
+      S.drafts.delete('root');
+      askPaper(q);
     };
+    input.value = S.drafts.get('root') || '';
+    input.addEventListener('input', () => { S.drafts.set('root', input.value); remoteChanged(); });
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
     go.addEventListener('click', submit);
     return { root, ta: input, sync() { readerRow(reading); }, insert(text) { input.value += text; input.focus(); } };
@@ -2557,6 +2582,15 @@
   const READ_Q = 'Walk me through this passage.';
   const isReadThread = (t) => !!(t && t.parentId === 'root' && t.anchor && t.anchor.para != null);
   let readerLoading = null; // file whose passages are being found
+
+  /** A question about the whole paper (page: the one in view, on the Mac or the phone). */
+  function askPaper(q, page) {
+    const b = S.board;
+    if (!b || !b.pdf || !q.trim()) return null;
+    const c = cols.get('root');
+    return askAbout({ cardId: 'pdf', start: 0, end: 0, quote: 'the whole paper', llmText: `the paper "${paperOf(b).title}"`,
+      partial: [], context: '', page: page || (c && c.pdf ? c.pdf.currentPage() : 1) }, q);
+  }
 
   /** The thread that reads passage i (by its text, should the passages have been found differently before). */
   function readerThread(board, p, i) {
@@ -2900,16 +2934,7 @@
         if (f && f.card.runs) { delete f.card.runs[idx]; touch(f.card); save(b); render(); }
         break;
       }
-      case 'rate': {
-        const f = M.findCard(b, cardId);
-        if (!f) break;
-        f.card.rating = Number(btn.dataset.n);
-        f.card.ratedAt = Date.now();
-        save(b);
-        render();
-        updateLevelChip();
-        break;
-      }
+      case 'rate': rateCard(cardId, btn.dataset.n); break;
       case 'explain-run': explainRun(cardId, idx); break;
       case 'fix-run': fixRun(cardId, idx); break;
       case 'lens': openLens(btn.closest('.katex-display')); break;
@@ -3133,6 +3158,7 @@
       };
       if (cmds[name]) cmds[name]();
     },
+    remote({ clients }) { if (EE.remote) EE.remote.clients(clients); }, // phones watching over the phone link
     zoomChanged({ zoom: z }) {  // a native shortcut (⌘= / ⌘−) changed the page zoom
       if (typeof z === 'number') rememberZoom(z);
       setTimeout(scheduleOverlay, 50);
@@ -3198,6 +3224,7 @@
     toggleSummary, writeSummary, summaryState, toggleLessons, updateLessons, lessonsShown, toggleRecap, writeRecap, recapShown, recapState, jumpToQuestion, drawDiagram, addDiagram, diagramsOn,
     openPaper, importPaperFile, paperOf, revealPaperAnchor, readPara, readerStep, readerStart, readFrom,
     toggleConfidential, llmOpts, readerSkip, showSections, paneZoom, paneDefault, setPaneDefault, currentPane, selectPane,
+    cancelCard, revealColumn, setDraft, rateCard, askPaper, isPaperCard, isReadThread, CHIPS,
   };
   document.addEventListener('DOMContentLoaded', boot);
 })();

@@ -64,7 +64,10 @@ make dev             # browser harness with a Node bridge at http://127.0.0.1:51
 
 One web UI (`shared/web`, plain JS) hosted by two native shells that implement the same JS bridge:
 `macos/` (Swift package: EECore + SwiftUI/WKWebView) and `linux/` (Python package `equation_explainer`:
-GTK4/libadwaita + WebKitGTK 6.0). `shared/python` is the cell runner and `boardkit`. The core in each shell
+GTK4/libadwaita + WebKitGTK 6.0). `shared/python` is the cell runner and `boardkit`. `ios/` is the iPhone app for the
+phone link (macOS only for now): a WKWebView shell around `shared/web/mobile.html`, talking to the Mac's
+`RemoteServer` over pinned TLS on the local network; the Mac page's `js/remote.js` publishes the board and runs the
+phone's commands. The core in each shell
 (config, streaming LLM client, board store, Python runner) is a line-for-line port of the other; keep them in sync.
 
 ## Conventions & Patterns

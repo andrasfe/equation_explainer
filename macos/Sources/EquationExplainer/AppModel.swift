@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     let projectRoot: String?
     let resources: URL
     let web: WebController
+    let remote: RemoteServer
+    private var probe: RemoteProbe?
     let selfTest: SelfTestOptions?
     private var chats: [String: Task<Void, Never>] = [:]
     private var deleted: Set<String> = []
@@ -64,7 +66,10 @@ final class AppModel: ObservableObject {
             selfTest = nil
         }
 
+        // the phone link: off until turned on (a self test turns it on itself, and never remembers it)
+        remote = RemoteServer(dataDir: support, webRoot: resources.appendingPathComponent("web"), persist: selfTest == nil)
         web.model = self
+        remote.model = self
         boards = store.list()
         web.load()
     }
@@ -271,6 +276,13 @@ final class AppModel: ObservableObject {
             zoom(ZoomDir(rawValue: str("dir")) ?? .reset, level: body["level"] as? Double)
             return ["zoom": web.webView.pageZoom]
 
+        case "remoteSend":  // the board's state or a patch, for the paired phones watching
+            remote.broadcast(str("json"))
+            return ["ok": true]
+
+        case "remoteStatus":
+            return ["clients": remote.clients, "running": remote.running]
+
         case "llmSources":  // the picker under the status button: every source .env knows about
             return llmSources()
 
@@ -398,6 +410,43 @@ final class AppModel: ObservableObject {
 
     // MARK: self test
 
+    private func remoteProbe(_ action: String, _ body: [String: Any]) async throws -> [String: Any] {
+        switch action {
+        case "start":
+            remote.enabled = true
+            for _ in 0..<100 where remote.port == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+            guard let port = remote.port else { throw bridgeError(remote.problem ?? "The phone link did not start.") }
+            let p = RemoteProbe(port: port, fingerprint: remote.fingerprint)
+            probe = p
+            var r = try await p.pair(code: remote.code)
+            p.open()
+            r["port"] = Int(port)
+            r["pairingURL"] = remote.pairingURL ?? ""
+            // the Phone Link window as it looks now (QR code and all), for the record
+            let renderer = ImageRenderer(content: PhoneLinkView(remote: remote).background(Color(white: 0.12)).environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            if let img = renderer.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]), let dir = selfTest?.outDir {
+                try? png.write(to: dir.appendingPathComponent("16b-phone-link-window.png"))
+            }
+            return r
+        case "cmd":
+            guard let p = probe else { throw bridgeError("Not started.") }
+            let (status, obj) = try await p.request("POST", "v1/cmd", ["name": body["name"] as? String ?? "", "args": body["args"] as? [String: Any] ?? [:]])
+            return ["status": status, "result": obj]
+        case "events":
+            return ["events": probe?.take() ?? [], "clients": remote.clients]
+        case "stop":
+            probe?.close()
+            probe = nil
+            for d in remote.access.devices where d.name == "self test" { remote.forget(d.id) } // only the probe's own pairing
+            remote.enabled = false
+            return ["ok": true]
+        default:
+            throw bridgeError("Unknown probe action \(action)")
+        }
+    }
+
     private func handleSelfTest(_ body: [String: Any]) async throws -> Any? {
         let event = body["event"] as? String ?? ""
         let dir = selfTest?.outDir ?? FileManager.default.temporaryDirectory.appendingPathComponent("ee-selftest")
@@ -422,6 +471,8 @@ final class AppModel: ObservableObject {
         case "reload":
             let data = try store.load(body["id"] as? String ?? "")
             return ["board": String(decoding: data, as: UTF8.self)]
+        case "remoteProbe":  // act as a paired phone over loopback
+            return try await remoteProbe(body["action"] as? String ?? "", body)
         case "finish":
             try (body["report"] as? String ?? "{}").write(to: dir.appendingPathComponent("report.json"), atomically: true, encoding: .utf8)
             if selfTest?.keepOpen == false {

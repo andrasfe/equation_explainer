@@ -5,17 +5,25 @@ import Foundation
 import Network
 import Security
 
-/// The Mac's TLS identity for the phone link: a self-signed certificate made once with the system's openssl and kept
+/// The Mac's TLS identity for the phone link: a self-signed certificate made with the system's openssl and kept
 /// owner-only next to the boards' app data. Phones pin its SHA-256 fingerprint when they pair (it is in the QR code).
+/// iOS refuses a server certificate outright, even after "visit this website", unless it names the server in
+/// subjectAltName, is marked for TLS servers and lasts at most 825 days, so it has all three and is remade a month
+/// before it runs out (phones then pair again).
 enum RemoteIdentity {
     struct Loaded { let identity: SecIdentity; let fingerprint: String }
 
-    static func load(dir: URL) throws -> Loaded {
+    static func load(dir: URL, names: [String], ips: [String]) throws -> Loaded {
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-        let p12 = dir.appendingPathComponent("identity.p12"), pass = dir.appendingPathComponent("identity.pass")
-        if !fm.fileExists(atPath: p12.path) || !fm.fileExists(atPath: pass.path) { try make(dir: dir, p12: p12, pass: pass) }
+        for old in ["identity.p12", "identity.pass"] { try? fm.removeItem(at: dir.appendingPathComponent(old)) } // pre-iOS-rules
+        let p12 = dir.appendingPathComponent("tls.p12"), pass = dir.appendingPathComponent("tls.pass")
+        let pem = dir.appendingPathComponent("tls.pem")
+        let fresh = fm.fileExists(atPath: pem.path) && (try? run(["x509", "-checkend", "2592000", "-noout", "-in", pem.path])) != nil
+        if !fresh || !fm.fileExists(atPath: p12.path) || !fm.fileExists(atPath: pass.path) {
+            try make(p12: p12, pass: pass, pem: pem, names: names, ips: ips)
+        }
         let passphrase = try String(contentsOf: pass, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         var options: [String: Any] = [kSecImportExportPassphrase as String: passphrase]
         if #available(macOS 15.0, *) { options[kSecImportToMemoryOnly as String] = true }
@@ -33,13 +41,18 @@ enum RemoteIdentity {
         return Loaded(identity: identity, fingerprint: SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined())
     }
 
-    private static func make(dir: URL, p12: URL, pass: URL) throws {
-        let key = dir.appendingPathComponent("key.pem"), cert = dir.appendingPathComponent("cert.pem")
-        defer { try? FileManager.default.removeItem(at: key); try? FileManager.default.removeItem(at: cert) }
+    private static func make(p12: URL, pass: URL, pem: URL, names: [String], ips: [String]) throws {
+        let key = p12.deletingLastPathComponent().appendingPathComponent("key.pem")
+        defer { try? FileManager.default.removeItem(at: key) }
         let passphrase = (0..<24).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
-        try run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key.path, "-out", cert.path, "-days", "3650",
-                 "-subj", "/CN=Equation Explainer phone link"])
-        try run(["pkcs12", "-export", "-inkey", key.path, "-in", cert.path, "-out", p12.path, "-passout", "pass:" + passphrase,
+        let alt = (["localhost"] + names).map { "DNS:" + $0 } + (["127.0.0.1"] + ips).map { "IP:" + $0 }
+        try run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key.path, "-out", pem.path, "-days", "825",
+                 "-subj", "/CN=Equation Explainer phone link",
+                 "-addext", "subjectAltName=" + alt.joined(separator: ","),
+                 "-addext", "extendedKeyUsage=serverAuth",
+                 "-addext", "keyUsage=critical,digitalSignature,keyEncipherment",
+                 "-addext", "basicConstraints=critical,CA:FALSE"])
+        try run(["pkcs12", "-export", "-inkey", key.path, "-in", pem.path, "-out", p12.path, "-passout", "pass:" + passphrase,
                  "-name", "Equation Explainer phone link"])
         try BoardStore.writePrivate(Data(passphrase.utf8), to: pass)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: p12.path)
@@ -152,7 +165,8 @@ final class RemoteServer: ObservableObject {
         guard listener == nil else { return }
         problem = nil
         do {
-            let id = try RemoteIdentity.load(dir: dataDir.appendingPathComponent("remote", isDirectory: true))
+            let id = try RemoteIdentity.load(dir: dataDir.appendingPathComponent("remote", isDirectory: true),
+                                             names: [localHostName], ips: addresses)
             fingerprint = id.fingerprint
             let tls = NWProtocolTLS.Options()
             sec_protocol_options_set_local_identity(tls.securityProtocolOptions, sec_identity_create(id.identity)!)

@@ -96,23 +96,30 @@ final class Link: NSObject, ObservableObject {
     /// Pair by typing the code, with a Mac found on the Wi-Fi: its certificate is trusted on first use.
     func pair(service name: String, code: String) async {
         problem = nil
-        // IPv4 first: a Mac on Ethernet often answers Bonjour with an IPv6 link-local address, which needs its scope
-        var found = await resolve(service: name, ipv4: true)
-        if found == nil { found = await resolve(service: name, ipv4: false) }
-        guard let (host, port) = found, let url = Self.url(host: host, port: port) else {
+        guard let found = await ServiceResolver.resolve(name: name, type: "_eeboard._tcp.") else {
             problem = "Could not find \(name) on this network."; return
         }
+        var p = Pairing(host: found.host, ips: found.ips, port: found.port, fingerprint: "", name: name)
         trustOnFirstUse = true
-        seenFingerprint = nil
         defer { trustOnFirstUse = false }
-        do {
-            _ = try await request("GET", "v1/hello", base: url, auth: false, timeout: 8)
-        } catch {
-            problem = "Could not reach \(name): \(error.localizedDescription)"
+        var reached: URL?
+        var lastError: Error?
+        for u in candidates(p) {
+            seenFingerprint = nil
+            do {
+                _ = try await request("GET", "v1/hello", base: u, auth: false, timeout: 6)
+                reached = u
+                break
+            } catch { lastError = error }
+        }
+        guard let reached, let fp = seenFingerprint else {
+            problem = "Could not reach \(name): \(lastError?.localizedDescription ?? "no answer")"
             return
         }
-        guard let fp = seenFingerprint else { problem = "\(name) did not present a certificate."; return }
-        await pair(Pairing(host: host, ips: [], port: port, fingerprint: fp, name: name), code: code)
+        // the address that answered goes first next time
+        if let h = reached.host, h != p.host, !p.ips.contains(h) { p.ips.insert(h, at: 0) }
+        p.fingerprint = fp
+        await pair(p, code: code)
     }
 
     private func pair(_ p: Pairing, code: String) async {
@@ -185,28 +192,6 @@ final class Link: NSObject, ObservableObject {
     }
 
     func stopBrowsing() { browser?.cancel(); browser = nil }
-
-    private func resolve(service name: String, ipv4: Bool) async -> (String, Int)? {
-        await withCheckedContinuation { (cont: CheckedContinuation<(String, Int)?, Never>) in
-            let params = NWParameters.tcp
-            if ipv4, let ip = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
-            let c = NWConnection(to: .service(name: name, type: "_eeboard._tcp", domain: "local.", interface: nil), using: params)
-            var done = false
-            let finish = { (r: (String, Int)?) in if !done { done = true; c.cancel(); cont.resume(returning: r) } }
-            c.stateUpdateHandler = { st in
-                switch st {
-                case .ready:
-                    if case let .hostPort(host, port)? = c.currentPath?.remoteEndpoint {
-                        finish(("\(host)", Int(port.rawValue)))
-                    } else { finish(nil) }
-                case .failed, .cancelled: finish(nil)
-                default: break
-                }
-            }
-            c.start(queue: .main)
-            DispatchQueue.main.asyncAfter(deadline: .now() + (ipv4 ? 4 : 6)) { finish(nil) }
-        }
-    }
 
     // MARK: the event stream
 
@@ -357,5 +342,60 @@ extension Link: URLSessionDataDelegate {
             stream = nil
             if foreground, pairing != nil { scheduleRetry() }
         }
+    }
+}
+
+/// Looks a Mac up by its Bonjour name: its host name (name.local) and IPv4 addresses, without connecting to it.
+@MainActor
+final class ServiceResolver: NSObject, NetServiceDelegate {
+    struct Found { let host: String; let ips: [String]; let port: Int }
+    private let service: NetService
+    private var done: ((Found?) -> Void)?
+    private var keep: ServiceResolver?
+
+    private init(name: String, type: String) {
+        service = NetService(domain: "local.", type: type, name: name)
+        super.init()
+        service.delegate = self
+    }
+
+    static func resolve(name: String, type: String, timeout: TimeInterval = 6) async -> Found? {
+        await withCheckedContinuation { cont in
+            let r = ServiceResolver(name: name, type: type)
+            r.keep = r
+            r.done = { cont.resume(returning: $0) }
+            r.service.schedule(in: .main, forMode: .common)
+            r.service.resolve(withTimeout: timeout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout + 0.5) { r.finish() }
+        }
+    }
+
+    private func finish() {
+        guard let done else { return }
+        self.done = nil
+        service.stop()
+        let host = service.hostName.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 } ?? ""
+        var seen = Set<String>()
+        let ips = (service.addresses ?? []).compactMap(Self.ipv4).filter { seen.insert($0).inserted }
+        done((host.isEmpty && ips.isEmpty) || service.port <= 0 ? nil : Found(host: host, ips: ips, port: service.port))
+        keep = nil
+    }
+
+    private static func ipv4(_ d: Data) -> String? {
+        d.withUnsafeBytes { raw -> String? in
+            guard let sa = raw.baseAddress?.assumingMemoryBound(to: sockaddr.self), sa.pointee.sa_family == sa_family_t(AF_INET) else { return nil }
+            var h = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(sa, socklen_t(d.count), &h, socklen_t(h.count), nil, 0, NI_NUMERICHOST) == 0 else { return nil }
+            return String(cString: h)
+        }
+    }
+
+    nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
+        // more addresses may follow the first: give them a moment
+        MainActor.assumeIsolated { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.finish() } }
+    }
+
+    nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        MainActor.assumeIsolated { finish() }
     }
 }

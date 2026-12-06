@@ -223,7 +223,8 @@ final class AppModel: ObservableObject {
             let id = str("id")
             let raw = body["messages"] as? [[String: Any]] ?? []
             let messages = raw.map { ["role": $0["role"] as? String ?? "user", "content": $0["content"] as? String ?? ""] }
-            startChat(id: id, messages: messages, purpose: str("purpose"), llm: str("llm"), local: body["local"] as? Bool ?? false)
+            startChat(id: id, messages: messages, purpose: str("purpose"), llm: str("llm"), local: body["local"] as? Bool ?? false,
+                      noThink: body["noThink"] as? Bool ?? false)
             return ["ok": true]
 
         case "allBoards":
@@ -360,7 +361,8 @@ final class AppModel: ObservableObject {
     }
 
     /// `local`: the request comes from a confidential board, so it may only go to LM Studio.
-    private func startChat(id: String, messages: [[String: String]], purpose: String, llm: String, local: Bool) {
+    /// `noThink`: ask for the answer without reasoning (the page's second try after a reply that was only scratch work).
+    private func startChat(id: String, messages: [[String: String]], purpose: String, llm: String, local: Bool, noThink: Bool = false) {
         let cfg = config
         // the level-set has its own model; everything else (explanations, summaries, diagrams) uses the one picked in the top bar
         let settings: LLMSettings
@@ -384,7 +386,7 @@ final class AppModel: ObservableObject {
             var model: String?
             var finish: String?
             do {
-                for try await d in client.stream(messages: messages) {
+                for try await d in client.stream(messages: messages, noThink: noThink) {
                     if Task.isCancelled { break }
                     if let m = d.model { model = m }
                     if let f = d.finishReason { finish = f }

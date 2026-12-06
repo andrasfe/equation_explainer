@@ -503,6 +503,24 @@ Be concise: a high-level reference the student can review in a few minutes. No p
     return [{ role: 'system', content: system }, { role: 'user', content: user }];
   }
 
+  // ------------------------------------------------------------------ out of room while thinking
+  const FINISH_UP = 'You ran out of room while working this out, before you wrote anything. Your working notes so far are below. ' +
+    'Write the reply now, following every instruction above, as if you had just finished thinking it through. ' +
+    'Do not think any further, and do not mention the notes.';
+
+  /** The same request again, with the reasoning a reply spent its whole budget on, asking for the reply itself.
+   *  Long notes keep their start (the plan) and their end (where the reasoning had got to). */
+  function finishMessages(messages, scratch, cap = 60000) {
+    let notes = String(scratch || '').trim();
+    if (notes.length > cap) notes = notes.slice(0, Math.floor(cap / 3)) + '\n…\n' + notes.slice(notes.length - Math.floor((cap * 2) / 3));
+    const note = `${FINISH_UP}\n\n<notes>\n${notes}\n</notes>`;
+    const out = messages.map((m) => ({ ...m }));
+    const last = out[out.length - 1];
+    if (last && last.role === 'user') last.content += '\n\n' + note;
+    else out.push({ role: 'user', content: note });
+    return out;
+  }
+
   const CONTEXT_BUDGET = 48000; // characters of conversation history sent to the model
 
   function newBoard() {
@@ -679,7 +697,7 @@ Be concise: a high-level reference the student can review in a few minutes. No p
 
   return {
     newBoard, newThread, pathTo, children, descendants, branchesOn, piecesOn, pieces, pagesLabel, findCard, countBranches, pageOf, isPaperAnchor, paperSection,
-    buildMessages, SYSTEM, PAPER_READ, wantsCode, repairJson, recapRule, learnerSection, notesLines, evidence, evidenceHash, levelSetMessages, parseProfile,
+    buildMessages, finishMessages, SYSTEM, PAPER_READ, wantsCode, repairJson, recapRule, learnerSection, notesLines, evidence, evidenceHash, levelSetMessages, parseProfile,
     SUMMARY_SYSTEM, boardQuestions, boardTranscript, summaryMessages, RECAP_SYSTEM, recapMessages, LESSONS_SYSTEM, lessonItems, newLessonItems, lessonBatch, lessonsMessages,
   };
 })();

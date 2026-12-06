@@ -164,6 +164,20 @@ final class SSETests: XCTestCase {
         XCTAssertEqual(body["max_tokens"] as? Int, 100)
         XCTAssertNotNil(body["reasoning"])
     }
+
+    func testNoThinkAsksForTheAnswerWithoutReasoning() throws {
+        let msgs = [["role": "user", "content": "hi"]]
+        let local = LLMSettings(provider: .lmstudio, baseURL: URL(string: "http://localhost:1234/v1")!, apiKey: nil,
+                                model: "q", temperature: nil, maxTokens: 8192, extraBodyJSON: #"{"reasoning_effort":"high"}"#)
+        func body(_ r: URLRequest) throws -> [String: Any] { try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: Any] }
+        XCTAssertEqual(try body(LLMClient(settings: local).makeRequest(model: "q", messages: msgs))["reasoning_effort"] as? String, "high")
+        XCTAssertEqual(try body(LLMClient(settings: local).makeRequest(model: "q", messages: msgs, noThink: true))["reasoning_effort"] as? String, "none")
+        let remote = LLMSettings(provider: .openrouter, baseURL: URL(string: "https://openrouter.ai/api/v1")!, apiKey: "k",
+                                 model: "m", temperature: nil, maxTokens: nil, extraBodyJSON: nil)
+        let b = try body(LLMClient(settings: remote).makeRequest(model: "m", messages: msgs, noThink: true))
+        XCTAssertEqual((b["reasoning"] as? [String: Any])?["effort"] as? String, "none")
+        XCTAssertNil(b["reasoning_effort"])
+    }
 }
 
 final class BoardStoreTests: XCTestCase {

@@ -60,19 +60,33 @@ EE.bridge = (() => {
    *  opts.llm: id of the model picked in the top bar; empty = LLM_PROVIDER's.
    *  opts.local: the request is from a confidential board; the native side then sends it to LM Studio or nowhere. */
   function chat(messages, handlers, opts = {}) {
-    const id = EE.util.uid('chat');
-    const purpose = opts.purpose || 'explain';
-    const llm = opts.llm || '';
-    const local = !!opts.local;
-    chats.set(id, handlers);
-    if (isNative) {
-      call('chat', { id, messages, purpose, llm, local }).catch((e) => EE.native.error({ id, message: e.message }));
-    } else {
-      devChat(id, messages, purpose, llm, local);
-    }
+    const run = { id: null };
+    // A reasoning model can spend all of max_tokens thinking and stop before the reply. Then ask once more, with that
+    // reasoning and thinking switched off, for the reply itself; the caller sees one stream either way.
+    let content = '', reasoning = '';
+    const first = {
+      onChunk(d) { content += d.content; reasoning += d.reasoning; handlers.onChunk(d); },
+      onDone(d) {
+        const split = EE.render.splitThink(content);
+        const scratch = reasoning || split.think;
+        if (d.cancelled || split.body.trim() || !scratch.trim()) { handlers.onDone(d); return; }
+        let close = split.thinking; // an open <think> in the text so far: close it before the reply
+        run.id = start(EE.model.finishMessages(messages, scratch), {
+          onChunk(x) {
+            if (close && x.content) { x = { ...x, content: '\n</think>\n\n' + x.content }; close = false; }
+            handlers.onChunk(x);
+          },
+          onDone(x) { handlers.onDone({ ...x, model: x.model || d.model }); },
+          onError() { handlers.onDone(d); }, // the first reply's outcome stands
+        }, { ...opts, noThink: true });
+      },
+      onError: (e) => handlers.onError(e),
+    };
+    run.id = start(messages, first, opts);
     return {
-      id,
+      get id() { return run.id; },
       cancel() {
+        const id = run.id;
         const h = chats.get(id);
         if (!h) return;
         chats.delete(id);
@@ -83,7 +97,23 @@ EE.bridge = (() => {
     };
   }
 
-  async function devChat(id, messages, purpose, llm, local) {
+  /** One streamed request; returns its id. */
+  function start(messages, handlers, opts) {
+    const id = EE.util.uid('chat');
+    const purpose = opts.purpose || 'explain';
+    const llm = opts.llm || '';
+    const local = !!opts.local;
+    const noThink = !!opts.noThink;
+    chats.set(id, handlers);
+    if (isNative) {
+      call('chat', { id, messages, purpose, llm, local, noThink }).catch((e) => EE.native.error({ id, message: e.message }));
+    } else {
+      devChat(id, messages, purpose, llm, local, noThink);
+    }
+    return id;
+  }
+
+  async function devChat(id, messages, purpose, llm, local, noThink) {
     const h = chats.get(id);
     const ctrl = new AbortController();
     h.ctrl = ctrl;
@@ -91,7 +121,7 @@ EE.bridge = (() => {
       const res = await fetch('/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ messages, purpose, llm, local }),
+        body: JSON.stringify({ messages, purpose, llm, local, noThink }),
         signal: ctrl.signal,
       });
       if (!res.ok) throw new Error(await res.text());

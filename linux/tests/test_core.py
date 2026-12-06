@@ -193,6 +193,16 @@ def test_request_body_merges_extra():
     assert obj["stream"] is True and obj["max_tokens"] == 100 and "reasoning" in obj
 
 
+def test_no_think_asks_for_the_answer_without_reasoning():
+    msgs = [{"role": "user", "content": "hi"}]
+    local = config.LLMSettings("lmstudio", "http://localhost:1234/v1", None, "q", None, 8192, {"reasoning_effort": "high"})
+    assert json.loads(llm.LLMClient(local).make_request("q", msgs)[2])["reasoning_effort"] == "high"
+    assert json.loads(llm.LLMClient(local).make_request("q", msgs, True)[2])["reasoning_effort"] == "none"
+    remote = config.LLMSettings("openrouter", "https://openrouter.ai/api/v1", "k", "m", None, None, None)
+    obj = json.loads(llm.LLMClient(remote).make_request("m", msgs, True)[2])
+    assert obj["reasoning"] == {"effort": "none"} and "reasoning_effort" not in obj
+
+
 # ------------------------------------------------------------------ streaming against a fake server
 class _Fake(BaseHTTPRequestHandler):
     chunks = [{"model": "fake-1", "choices": [{"delta": {"content": "Hel"}}]},

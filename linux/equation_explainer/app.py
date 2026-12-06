@@ -541,7 +541,7 @@ class AppModel:
             messages = [{"role": m.get("role") if isinstance(m.get("role"), str) else "user",
                          "content": m.get("content") if isinstance(m.get("content"), str) else ""}
                         for m in raw if isinstance(m, dict)]
-            self.start_chat(s("id"), messages, s("purpose"), s("llm"), body.get("local") is True)
+            self.start_chat(s("id"), messages, s("purpose"), s("llm"), body.get("local") is True, body.get("noThink") is True)
             return {"ok": True}
 
         if cmd == "allBoards":
@@ -708,8 +708,10 @@ class AppModel:
                 self.window.select(summary.id)
 
     # ---- chat streaming
-    def start_chat(self, chat_id: str, messages: list[dict], purpose: str, llm: str = "", local: bool = False) -> None:
-        """local: the request comes from a confidential board, so it may only go to LM Studio."""
+    def start_chat(self, chat_id: str, messages: list[dict], purpose: str, llm: str = "", local: bool = False,
+                   no_think: bool = False) -> None:
+        """local: the request comes from a confidential board, so it may only go to LM Studio.
+        no_think: ask for the answer without reasoning (the page's second try after a reply that was only scratch work)."""
         cfg = self.config
         # the level-set has its own model; everything else (explanations, summaries, diagrams) uses the one picked in the top bar
         if purpose == "levelset":
@@ -733,7 +735,7 @@ class AppModel:
             finish: Optional[str] = None
             got = {"content": 0, "reasoning": 0}
             try:
-                for d in client.stream(messages, handle):
+                for d in client.stream(messages, handle, no_think):
                     if handle.cancelled.is_set():
                         break
                     if d.model:

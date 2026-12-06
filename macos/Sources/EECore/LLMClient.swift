@@ -146,7 +146,14 @@ public final class LLMClient: @unchecked Sendable {
         return Array((loaded + rest).prefix(limit))
     }
 
-    public func makeRequest(model: String, messages: [[String: String]]) throws -> URLRequest {
+    /// What asks the server for an answer without reasoning first: OpenRouter's `reasoning` object, and the
+    /// `reasoning_effort` that LM Studio passes on to the chat template (Qwen, gpt-oss) for the rest.
+    public static func noThinking(_ provider: LLMSettings.Provider) -> [String: Any] {
+        provider == .openrouter ? ["reasoning": ["effort": "none"]] : ["reasoning_effort": "none"]
+    }
+
+    /// `noThink`: ask for the answer straight away (after a reply that spent its whole budget on reasoning).
+    public func makeRequest(model: String, messages: [[String: String]], noThink: Bool = false) throws -> URLRequest {
         var body: [String: Any] = ["model": model, "messages": messages, "stream": true]
         if let t = settings.temperature { body["temperature"] = t }
         if let m = settings.maxTokens { body["max_tokens"] = m }
@@ -154,6 +161,7 @@ public final class LLMClient: @unchecked Sendable {
            let extra = try? JSONSerialization.jsonObject(with: Data(e.utf8)) as? [String: Any] {
             body.merge(extra) { _, new in new }
         }
+        if noThink { body.merge(Self.noThinking(settings.provider)) { _, new in new } }
         var req = URLRequest(url: settings.baseURL.appendingPathComponent("chat/completions"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -164,13 +172,13 @@ public final class LLMClient: @unchecked Sendable {
     }
 
     /// Stream a chat completion as deltas. Cancel the consuming task to stop.
-    public func stream(messages: [[String: String]]) -> AsyncThrowingStream<ChatDelta, Error> {
+    public func stream(messages: [[String: String]], noThink: Bool = false) -> AsyncThrowingStream<ChatDelta, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     let model = try await resolveModel()
                     continuation.yield(ChatDelta(model: model))
-                    let req = try makeRequest(model: model, messages: messages)
+                    let req = try makeRequest(model: model, messages: messages, noThink: noThink)
                     let (bytes, resp) = try await session.bytes(for: req)
                     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     if status != 200 {

@@ -206,7 +206,14 @@ class LLMClient:
         rest = sorted(i for i in set(ids) if i not in loaded and "embed" not in i.lower())
         return (loaded + rest)[:limit]
 
-    def make_request(self, model: str, messages: list[dict]) -> tuple[str, dict[str, str], bytes]:
+    @staticmethod
+    def no_thinking(provider: str) -> dict:
+        """What asks the server for an answer without reasoning first: OpenRouter's `reasoning` object, and the
+        `reasoning_effort` that LM Studio passes on to the chat template (Qwen, gpt-oss) for the rest."""
+        return {"reasoning": {"effort": "none"}} if provider == "openrouter" else {"reasoning_effort": "none"}
+
+    def make_request(self, model: str, messages: list[dict], no_think: bool = False) -> tuple[str, dict[str, str], bytes]:
+        """no_think: ask for the answer straight away (after a reply that spent its whole budget on reasoning)."""
         body: dict = {"model": model, "messages": messages, "stream": True}
         if self.settings.temperature is not None:
             body["temperature"] = self.settings.temperature
@@ -214,16 +221,18 @@ class LLMClient:
             body["max_tokens"] = self.settings.max_tokens
         if self.settings.extra_body:
             body.update(self.settings.extra_body)
+        if no_think:
+            body.update(self.no_thinking(self.settings.provider))
         headers = self.headers("text/event-stream")
         headers["Content-Type"] = "application/json"
         return (self.settings.base_url + "/chat/completions", headers, json.dumps(body).encode("utf-8"))
 
-    def stream(self, messages: list[dict], handle: Optional[StreamHandle] = None) -> Iterator[ChatDelta]:
+    def stream(self, messages: list[dict], handle: Optional[StreamHandle] = None, no_think: bool = False) -> Iterator[ChatDelta]:
         """Yield deltas as they arrive. The first delta only carries the model name."""
         handle = handle or StreamHandle()
         model = self.resolve_model()
         yield ChatDelta(model=model)
-        url, headers, body = self.make_request(model, messages)
+        url, headers, body = self.make_request(model, messages, no_think)
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
             response = urllib.request.urlopen(req, timeout=self.request_timeout)  # noqa: S310

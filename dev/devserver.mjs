@@ -194,7 +194,7 @@ async function bridge(msg) {
 }
 
 async function chat(req, res) {
-  const { messages, purpose, llm, local } = JSON.parse(await readBody(req));
+  const { messages, purpose, llm, local, noThink } = JSON.parse(await readBody(req));
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
   const send = (o) => res.write(JSON.stringify(o) + '\n');
   const ctrl = new AbortController();
@@ -211,7 +211,9 @@ async function chat(req, res) {
     if (cfg.provider === 'openrouter') Object.assign(headers, { 'HTTP-Referer': 'https://github.com/equation-explainer', 'X-Title': 'Equation Explainer' });
     const r = await fetch(cfg.baseURL + '/chat/completions', {
       method: 'POST', headers, signal: ctrl.signal,
-      body: JSON.stringify({ model, messages, stream: true, temperature: cfg.temperature, max_tokens: cfg.maxTokens, ...(cfg.extra || {}) }), // undefined temperature is dropped
+      body: JSON.stringify({ model, messages, stream: true, temperature: cfg.temperature, max_tokens: cfg.maxTokens, ...(cfg.extra || {}),
+        // the second try after a reply that was only scratch work: the answer without reasoning (as LLMClient.noThinking)
+        ...(noThink ? (cfg.provider === 'openrouter' ? { reasoning: { effort: 'none' } } : { reasoning_effort: 'none' }) : {}) }), // undefined temperature is dropped
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 500)}`);
     const dec = new TextDecoder();

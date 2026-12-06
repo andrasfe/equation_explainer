@@ -210,7 +210,7 @@ to `.env` as the new default (API keys and endpoints are still edited in the fil
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | default model `anthropic/claude-fable-5.1` |
 | `OPENROUTER_ALT_MODEL` (any `OPENROUTER_<name>_MODEL`, likewise `LMSTUDIO_…` / `LLM_…`) | one more model for the top-right menu |
 | `OPENROUTER_MODELS`, `LMSTUDIO_MODELS`, `LLM_MODELS` | extra models for the top-right menu, comma-separated |
-| `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_EXTRA_BODY` | generation settings (`LLM_EXTRA_BODY` is JSON merged into the request) |
+| `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_EXTRA_BODY` | generation settings (`LLM_EXTRA_BODY` is JSON merged into the request). `LLM_MAX_TOKENS` (default 8192) covers a reasoning model's thinking too; when a reply spends all of it thinking, the app asks once more for the answer from that thinking, with no further reasoning |
 | `LEVELSET_MODEL` | model for the level-set, default `openai/gpt-5.6-sol-pro` on OpenRouter (needs `OPENROUTER_API_KEY`) |
 | `LEVELSET_PROVIDER`, `LEVELSET_MAX_TOKENS`, `LEVELSET_EXTRA_BODY` | where the level-set runs (`openrouter` by default, or `lmstudio`) and its request settings |
 | `PYTHON_PATH` | use your own interpreter instead of the managed environment |

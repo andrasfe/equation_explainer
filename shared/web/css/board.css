@@ -457,6 +457,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border-radius: 12px 9px 13px 10px; padding: 0 12px; font-size: calc(14px * var(--pane-z));
 }
 .send-btn:hover { background: rgba(246,224,138,0.12); }
+.fast-btn { border-color: var(--chalk-faint); color: var(--chalk-dim); margin-right: 6px; }
+.fast-btn:hover { background: rgba(255,255,255,0.06); color: var(--chalk); }
+.fast-btn[hidden] { display: none; }
 .col-root.is-empty .composer { margin-top: auto; }
 
 /* ===================================================================== popover */

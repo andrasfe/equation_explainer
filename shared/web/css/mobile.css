@@ -120,6 +120,7 @@ body.phone .dg-fig { overflow-x: auto; }
 }
 #cmp-input:focus { border-color: var(--yellow); }
 #composer .send-btn { flex: none; min-height: 38px; }
+#composer .fast-btn { border-color: var(--chalk-faint); color: var(--chalk-dim); padding: 0 10px; }
 body.offline #cmp-send, body.offline #sel-ask { opacity: 0.45; }
 
 /* sheets: boards, asking about a highlight, pairing */

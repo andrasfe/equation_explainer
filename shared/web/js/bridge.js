@@ -69,7 +69,7 @@ EE.bridge = (() => {
       onDone(d) {
         const split = EE.render.splitThink(content);
         const scratch = reasoning || split.think;
-        if (d.cancelled || split.body.trim() || !scratch.trim()) { handlers.onDone(d); return; }
+        if (d.cancelled || opts.noThink || split.body.trim() || !scratch.trim()) { handlers.onDone(d); return; }
         let close = split.thinking; // an open <think> in the text so far: close it before the reply
         run.id = start(EE.model.finishMessages(messages, scratch), {
           onChunk(x) {

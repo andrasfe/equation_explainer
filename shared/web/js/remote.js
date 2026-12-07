@@ -123,7 +123,7 @@ EE.remote = (() => {
         if (!text.trim()) throw new Error('Nothing to write.');
         a.setDraft(t.id, '');
         if (t.id === b.rootThreadId && b.pdf) a.askPaper(text, args.page);
-        else a.send(t.id, text, ['explain', 'compute'].includes(args.mode) ? args.mode : 'explain');
+        else a.send(t.id, text, ['explain', 'compute'].includes(args.mode) ? args.mode : 'explain', args.fast === true);
         break;
       }
       case 'ask': {
@@ -131,7 +131,7 @@ EE.remote = (() => {
         if (!args.anchor || !args.anchor.cardId || !String(args.question || '').trim()) throw new Error('Highlight something and ask a question about it.');
         const anchor = { partial: [], context: '', ...args.anchor };
         if (!a.isPaperCard(anchor.cardId) && !EE.model.findCard(b, anchor.cardId)) throw new Error('That answer is gone from the board.');
-        const th = a.askAbout(anchor, String(args.question), ['explain', 'compute'].includes(args.mode) ? args.mode : 'explain');
+        const th = a.askAbout(anchor, String(args.question), ['explain', 'compute'].includes(args.mode) ? args.mode : 'explain', args.fast === true);
         if (!th) throw new Error('Could not ask about that.');
         a.selectPane(th.id);
         out = { ok: true, threadId: th.id };

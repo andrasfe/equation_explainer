@@ -435,13 +435,14 @@ EE.phone = (() => {
     call('draft', { boardId: st.board.id, threadId: st.pane, text: $('cmp-input').value }).catch(() => {});
   }, 120);
 
-  async function submit() {
+  /** `fast`: answer straight away, without the model thinking first. */
+  async function submit(fast = false) {
     const ta = $('cmp-input');
     const text = ta.value.trim();
     if (!text || !st.pane || !st.board) return;
     const p = panes.get(st.pane);
     try {
-      await cmd('send', { threadId: st.pane, text, mode: st.mode, page: p && p.pdf ? p.pdf.currentPage() : undefined });
+      await cmd('send', { threadId: st.pane, text, mode: st.mode, fast, page: p && p.pdf ? p.pdf.currentPage() : undefined });
       ta.value = '';
       autosize();
       ta.blur();
@@ -474,12 +475,12 @@ EE.phone = (() => {
     const a = st.anchor;
     if (!a) return;
     const input = el('input', { class: 'chalk-input', placeholder: '…or ask your own question', autocomplete: 'off', enterkeyhint: 'send' });
-    const ask = async (q, mode = 'explain') => {
+    const ask = async (q, mode = 'explain', fast = false) => {
       if (!q.trim()) return;
       closeSheet();
       getSelection().removeAllRanges();
       $('selbar').hidden = true;
-      try { await cmd('ask', { anchor: a, question: q, mode }); } catch (e) { /* toast shown */ }
+      try { await cmd('ask', { anchor: a, question: q, mode, fast }); } catch (e) { /* toast shown */ }
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ask(input.value); } });
     const paper = /^pdf:/.test(a.cardId);
@@ -487,7 +488,8 @@ EE.phone = (() => {
       el('div', { class: 'ask-quote' }, '“' + truncate(a.quote, 220) + '”'),
       el('div', { class: 'ask-chips' }, CHIPS.map((c) => el('button', { class: 'chip', onclick: () => ask(c.q, c.mode) }, c.q)),
         paper ? el('button', { class: 'chip read', onclick: () => { closeSheet(); $('selbar').hidden = true; cmd('readFrom', { anchor: a }).catch(() => {}); } }, '¶ Read on from here, passage by passage') : null),
-      el('div', { class: 'ask-row' }, input, el('button', { class: 'chalk-btn primary', onclick: () => ask(input.value) }, 'ask ↳'))));
+      el('div', { class: 'ask-row' }, input, el('button', { class: 'chalk-btn', onclick: () => ask(input.value, 'explain', true) }, 'fast ⚡'),
+        el('button', { class: 'chalk-btn primary', onclick: () => ask(input.value) }, 'ask ↳'))));
   }
 
   // ------------------------------------------------------------ sheets: boards, asking, pairing
@@ -634,8 +636,9 @@ EE.phone = (() => {
     const ta = $('cmp-input');
     ta.addEventListener('input', () => { autosize(); sendDraft(); });
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
-    $('cmp-send').addEventListener('click', submit);
-    $('cmp-send').addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard up
+    $('cmp-send').addEventListener('click', () => submit());
+    $('cmp-fast').addEventListener('click', () => submit(true));
+    for (const id of ['cmp-send', 'cmp-fast']) $(id).addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard up
     $('composer').querySelectorAll('.cmp-modes button').forEach((b) => b.addEventListener('click', () => {
       st.mode = b.dataset.mode;
       $('composer').querySelectorAll('.cmp-modes button').forEach((x) => x.classList.toggle('on', x === b));

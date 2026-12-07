@@ -132,7 +132,8 @@
   }
 
   // ------------------------------------------------------------ actions
-  function send(threadId, text, mode = 'explain') {
+  /** `fast`: answer straight away, without the model thinking first (kept on the cards, so ↻ redo is fast too). */
+  function send(threadId, text, mode = 'explain', fast = false) {
     const board = S.board;
     const thread = board.threads[threadId];
     if (!thread || !text.trim()) return null;
@@ -146,13 +147,13 @@
       runCode(card.id, 0, board);
       return card;
     }
-    thread.cards.push({ id: uid('c'), role: 'user', text: text.trim(), mode, createdAt: Date.now() });
+    thread.cards.push({ id: uid('c'), role: 'user', text: text.trim(), mode, ...(fast ? { fast: true } : {}), createdAt: Date.now() });
     ensureTitle(board, text);
-    return ask(board, threadId, mode);
+    return ask(board, threadId, mode, fast);
   }
 
-  function ask(board, threadId, mode) {
-    const card = { id: uid('c'), role: 'assistant', text: '', reasoning: '', status: 'streaming', mode, createdAt: Date.now() };
+  function ask(board, threadId, mode, fast = false) {
+    const card = { id: uid('c'), role: 'assistant', text: '', reasoning: '', status: 'streaming', mode, ...(fast ? { fast: true } : {}), createdAt: Date.now() };
     board.threads[threadId].cards.push(card);
     save(board);
     if (board === S.board) { render(); scrollColumnToBottom(threadId, true); }
@@ -266,7 +267,7 @@
         save(board);
         if (board === S.board) render();
       },
-    }, llmOpts(board, 'explain'));
+    }, { ...llmOpts(board, 'explain'), noThink: !!card.fast });
     S.streams.set(card.id, { ...h, boardId: board.id });
   }
 
@@ -275,16 +276,16 @@
     if (s) s.cancel();
   }
 
-  function askAbout(anchor, question, mode = 'explain') {
+  function askAbout(anchor, question, mode = 'explain', fast = false) {
     const board = S.board;
     const found = isPaperCard(anchor.cardId) ? (board.pdf ? { thread: board.threads.root } : null) : M.findCard(board, anchor.cardId);
     if (!found || !question.trim()) return null;
     const th = M.newThread(board, found.thread.id, anchor, question.trim());
-    th.cards.push({ id: uid('c'), role: 'user', text: question.trim(), mode, createdAt: Date.now() });
+    th.cards.push({ id: uid('c'), role: 'user', text: question.trim(), mode, ...(fast ? { fast: true } : {}), createdAt: Date.now() });
     board.openPath = M.pathTo(board, th.id);
     hidePopover();
     getSelection().removeAllRanges();
-    ask(board, th.id, mode);
+    ask(board, th.id, mode, fast);
     requestAnimationFrame(() => revealColumn(th.id));
     return th;
   }
@@ -790,56 +791,58 @@
     ce.className = `card card-${card.role}` + (card.status === 'streaming' ? ' is-streaming' : '') + (card.status === 'error' ? ' is-error' : '');
     const body = ce.querySelector('.card-body');
     const scratch = ce.querySelector('.scratch');
-    const status = ce.querySelector('.card-status');
-    const tools = ce.querySelector('.card-tools');
-    status.replaceChildren();
-    tools.replaceChildren();
-
-    if (card.role === 'user') {
-      let html = '';
-      if (k === 0 && thread.anchor && isPaperCard(thread.anchor.cardId)) {
-        const pg = M.pageOf(thread.anchor.cardId);
-        html += `<blockquote class="anchor-quote paper-quote"><span class="paper-page">${pg ? 'p. ' + M.pagesLabel(thread.anchor) : 'the paper'}</span> ${pg ? esc(thread.anchor.quote) : esc(thread.anchor.llmText)}</blockquote>`;
-      } else if (k === 0 && thread.anchor) html += `<blockquote class="anchor-quote">${R.markdown(thread.anchor.llmText)}</blockquote>`;
-      html += `<div class="q-text">${R.markdown(card.text)}</div>`;
-      body.innerHTML = html;
-      if (card.mode === 'compute') status.append(el('span', { class: 'badge' }, 'compute'));
-      tools.append(toolBtn('erase-card', '⌫', 'Erase from the board'));
-    } else if (card.role === 'assistant') {
-      const { think, body: text, thinking } = R.splitThink(card.text);
-      const reasoning = ((card.reasoning || '') + think).trim();
-      scratch.hidden = !reasoning;
-      if (reasoning) scratch.querySelector('.scratch-body').textContent = reasoning;
-      const dg = DG.extract(text, card.status === 'streaming');
-      body.innerHTML = text ? DG.slots(R.markdown(dg.text)) : '';
-      decorate(body, card);
-      fillDiagrams(body, card, dg.requests);
-      if (card.status === 'streaming') {
-        status.append(
-          el('span', { class: 'chalk-dots' }, thinking || (!text && reasoning) ? 'thinking' : text ? 'writing' : 'picking up the chalk'),
-          el('button', { class: 'link-btn', 'data-act': 'stop' }, '■ stop'));
-      } else if (card.status === 'error') {
-        status.append(el('span', { class: 'err' }, '⚠ ' + (card.error || 'Something went wrong')),
-          el('button', { class: 'link-btn', 'data-act': 'regenerate' }, '↻ try again'));
-      } else if (card.status === 'stopped') {
-        status.append(el('span', { class: 'muted' }, '(stopped)'), el('button', { class: 'link-btn', 'data-act': 'regenerate' }, '↻ redo'));
-      }
-      if (card.status !== 'streaming') {
-        tools.append(toolBtn('regenerate', '↻', 'Rewrite this answer'), toolBtn('diagram', '◇', 'Draw a diagram of this answer: its circuit or architecture'),
-          toolBtn('copy-card', '⎘', 'Copy as Markdown'), toolBtn('erase-card', '⌫', 'Erase from the board'));
-        if (card.model) tools.append(el('span', { class: 'model-tag' }, card.model));
-      }
-    } else if (card.role === 'code') {
-      const code = el('code', { class: 'language-python' });
-      code.textContent = card.code;
-      body.replaceChildren(el('pre', {}, code));
-      decorate(body, card);
-      tools.append(toolBtn('erase-card', '⌫', 'Erase from the board'));
-    }
-    body.querySelectorAll('.katex-display').forEach((d) => {
-      d.append(el('button', { class: 'lens-btn', 'data-act': 'lens', 'data-noanchor': '', title: 'Zoom into this equation' }, '⤢'));
-    });
+    // the status and tools rows are built off the page and swapped in only when they change: while an answer streams
+    // the card renders every frame, and a button replaced between press and release never gets its click (■ stop)
+    const status = el('div'), tools = el('div');
+    const swap = (sel, fresh) => { const cur = ce.querySelector(sel); if (cur.innerHTML !== fresh.innerHTML) cur.replaceChildren(...fresh.childNodes); };
+    try { fill(); } finally { swap('.card-status', status); swap('.card-tools', tools); }
     ce._chips = null;
+    function fill() {
+      if (card.role === 'user') {
+        let html = '';
+        if (k === 0 && thread.anchor && isPaperCard(thread.anchor.cardId)) {
+          const pg = M.pageOf(thread.anchor.cardId);
+          html += `<blockquote class="anchor-quote paper-quote"><span class="paper-page">${pg ? 'p. ' + M.pagesLabel(thread.anchor) : 'the paper'}</span> ${pg ? esc(thread.anchor.quote) : esc(thread.anchor.llmText)}</blockquote>`;
+        } else if (k === 0 && thread.anchor) html += `<blockquote class="anchor-quote">${R.markdown(thread.anchor.llmText)}</blockquote>`;
+        html += `<div class="q-text">${R.markdown(card.text)}</div>`;
+        body.innerHTML = html;
+        if (card.mode === 'compute') status.append(el('span', { class: 'badge' }, 'compute'));
+        tools.append(toolBtn('erase-card', '⌫', 'Erase from the board'));
+      } else if (card.role === 'assistant') {
+        const { think, body: text, thinking } = R.splitThink(card.text);
+        const reasoning = ((card.reasoning || '') + think).trim();
+        scratch.hidden = !reasoning;
+        if (reasoning) scratch.querySelector('.scratch-body').textContent = reasoning;
+        const dg = DG.extract(text, card.status === 'streaming');
+        body.innerHTML = text ? DG.slots(R.markdown(dg.text)) : '';
+        decorate(body, card);
+        fillDiagrams(body, card, dg.requests);
+        if (card.status === 'streaming') {
+          status.append(
+            el('span', { class: 'chalk-dots' }, thinking || (!text && reasoning) ? 'thinking' : text ? 'writing' : card.fast ? 'answering fast' : 'picking up the chalk'),
+            el('button', { class: 'link-btn', 'data-act': 'stop' }, '■ stop'));
+        } else if (card.status === 'error') {
+          status.append(el('span', { class: 'err' }, '⚠ ' + (card.error || 'Something went wrong')),
+            el('button', { class: 'link-btn', 'data-act': 'regenerate' }, '↻ try again'));
+        } else if (card.status === 'stopped') {
+          status.append(el('span', { class: 'muted' }, '(stopped)'), el('button', { class: 'link-btn', 'data-act': 'regenerate' }, '↻ redo'));
+        }
+        if (card.status !== 'streaming') {
+          tools.append(toolBtn('regenerate', '↻', 'Rewrite this answer'), toolBtn('diagram', '◇', 'Draw a diagram of this answer: its circuit or architecture'),
+            toolBtn('copy-card', '⎘', 'Copy as Markdown'), toolBtn('erase-card', '⌫', 'Erase from the board'));
+          if (card.model) tools.append(el('span', { class: 'model-tag' }, card.model + (card.fast ? ' · fast' : '')));
+        }
+      } else if (card.role === 'code') {
+        const code = el('code', { class: 'language-python' });
+        code.textContent = card.code;
+        body.replaceChildren(el('pre', {}, code));
+        decorate(body, card);
+        tools.append(toolBtn('erase-card', '⌫', 'Erase from the board'));
+      }
+      body.querySelectorAll('.katex-display').forEach((d) => {
+        d.append(el('button', { class: 'lens-btn', 'data-act': 'lens', 'data-noanchor': '', title: 'Zoom into this equation' }, '⤢'));
+      });
+    }
   }
 
   const toolBtn = (act, label, title) => el('button', { class: 'tool-btn', 'data-act': act, title }, label);
@@ -964,11 +967,12 @@
         python: 'Write Python yourself and run it',
       }[m] }, m));
     const send = el('button', { class: 'send-btn', title: 'Write it on the board' }, 'write ↵');
+    const fastBtn = el('button', { class: 'send-btn fast-btn', title: kbd('Answer straight away, without thinking it through first (⌥⏎)') }, 'fast ⚡');
     const matrix = el('button', { class: 'tool-btn', title: kbd('Insert a matrix (⌥⌘M)') }, '▦ matrix');
     const hint = el('span', { class: 'hint' });
     const nav = el('div', { class: 'reader-row reader-nav', hidden: true });
     const root = el('div', { class: 'composer' + (isRoot ? ' composer-root' : '') },
-      nav, preview, ta, el('div', { class: 'composer-bar' }, el('div', { class: 'modes' }, modeBtns), matrix, hint, el('span', { class: 'spacer' }), send));
+      nav, preview, ta, el('div', { class: 'composer-bar' }, el('div', { class: 'modes' }, modeBtns), matrix, hint, el('span', { class: 'spacer' }), fastBtn, send));
 
     const mode = () => S.modes.get(threadId) || 'explain';
     const autosize = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 260) + 'px'; };
@@ -984,6 +988,7 @@
       const m = mode();
       modeBtns.forEach((bt) => bt.classList.toggle('on', bt.dataset.mode === m));
       root.classList.toggle('is-python', m === 'python');
+      fastBtn.hidden = m === 'python';
       ta.placeholder = m === 'python'
         ? "from boardkit import *\nshow(kron(H, H) * ket('00'), label=r'(H\\otimes H)\\ket{00}')"
         : m === 'compute'
@@ -991,22 +996,22 @@
           : isRoot ? 'Write an equation or a question…'
             : isReadThread(S.board.threads[threadId]) ? 'Ask about this passage…' : 'Follow up on this side question…';
       readerNav(nav, threadId);
-      hint.textContent = m === 'python' ? kbd('⌘ + enter runs it') : 'enter writes · shift + enter for a new line';
+      hint.textContent = m === 'python' ? kbd('⌘ + enter runs it') : kbd('enter writes · ⌥ + enter answers fast · shift + enter for a new line');
     }
-    function submit() {
+    function submit(fast = false) {
       const text = ta.value;
       if (!text.trim()) return;
       ta.value = '';
       S.drafts.delete(threadId);
       autosize();
       preview.hidden = true;
-      send_(threadId, text, mode());
+      send_(threadId, text, mode(), fast && mode() !== 'python');
     }
     ta.value = S.drafts.get(threadId) || '';
     ta.addEventListener('input', () => { S.drafts.set(threadId, ta.value); autosize(); updatePreview(); remoteChanged(); });
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); return; }
-      if (e.key === 'Enter' && !e.shiftKey && mode() !== 'python' && !e.isComposing) { e.preventDefault(); submit(); return; }
+      if (e.key === 'Enter' && !e.shiftKey && mode() !== 'python' && !e.isComposing) { e.preventDefault(); submit(e.altKey); return; }
       if (e.key === 'Tab' && mode() === 'python') {
         e.preventDefault();
         const s = ta.selectionStart;
@@ -1020,7 +1025,8 @@
       updatePreview();
       ta.focus();
     }));
-    send.addEventListener('click', submit);
+    send.addEventListener('click', () => submit());
+    fastBtn.addEventListener('click', () => submit(true));
     matrix.addEventListener('click', () => openMatrix(threadId));
     sync();
     requestAnimationFrame(autosize);
@@ -1034,7 +1040,7 @@
       },
     };
   }
-  const send_ = (tid, text, mode) => send(tid, text, mode);
+  const send_ = (tid, text, mode, fast) => send(tid, text, mode, fast);
 
   function focusComposer(threadId) {
     const c = cols.get(threadId || S.board.openPath[S.board.openPath.length - 1]);
@@ -1278,9 +1284,9 @@
     S.pending = null;
     if (window.CSS && CSS.highlights) CSS.highlights.delete('ee-pending');
   }
-  function submitPopover(question, mode = 'explain') {
+  function submitPopover(question, mode = 'explain', fast = false) {
     if (!S.pending || !question.trim()) return;
-    askAbout(S.pending.anchor, question, mode);
+    askAbout(S.pending.anchor, question, mode, fast);
   }
 
   function selectionToAnchor() {
@@ -3071,8 +3077,10 @@
     document.body.classList.toggle('paper-printed', S.paperLook === 'paper');
 
     $('pop-ask').addEventListener('click', () => submitPopover(dom.popInput.value));
+    $('pop-fast').addEventListener('click', () => submitPopover(dom.popInput.value, 'explain', true));
+    $('pop-fast').title = kbd('Answer straight away, without thinking it through first (⌥⏎)');
     dom.popInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitPopover(dom.popInput.value); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitPopover(dom.popInput.value, 'explain', e.altKey); }
     });
 
     const paneFrom = (e) => { const col = e.target.closest && e.target.closest('.column'); if (col) selectPane(col.dataset.thread); };

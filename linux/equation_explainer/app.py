@@ -24,12 +24,13 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("WebKit", "6.0")
 gi.require_version("JavaScriptCore", "6.0")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, JavaScriptCore, WebKit  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, JavaScriptCore, Pango, WebKit  # noqa: E402
 
 from . import REPO_ROOT, __version__, resources_dir  # noqa: E402
 from .config import AppConfig, LLMSettings, confidential_problem, env_values, load as load_config, parse_provider, resolve as resolve_config, support_dir, update_dotenv  # noqa: E402
 from .llm import LLMClient, LLMError, StreamHandle  # noqa: E402
 from .pyrunner import PythonRunner  # noqa: E402
+from .remote_server import CommandError, RemoteProbe, RemoteServer  # noqa: E402
 from .store import BoardStore, BoardSummary, write_private  # noqa: E402
 
 APP_ID = "dev.equationexplainer.app"
@@ -189,6 +190,27 @@ class WebController:
 
         self.webview.call_async_javascript_function(body, -1, None, None, None, None, finished, None)
 
+    def eval_json(self, body: str, timeout: float = 120) -> Any:
+        """Run an async function body in the page from a worker thread and wait for what it returns, which the body
+        hands back as a JSON string (JSON.stringify), so any value crosses intact. Raises RuntimeError on a JS error."""
+        ev = threading.Event()
+        box: dict[str, Any] = {}
+
+        def finished(view, result, _data=None) -> None:
+            try:
+                v = view.call_async_javascript_function_finish(result)
+                box["v"] = None if v is None or v.is_null() or v.is_undefined() else v.to_string()
+            except GLib.Error as e:
+                box["e"] = e.message
+            ev.set()
+
+        on_main(lambda: self.webview.call_async_javascript_function(body, -1, None, None, None, None, finished, None))
+        if not ev.wait(timeout):
+            raise TimeoutError("the page did not answer")
+        if "e" in box:
+            raise RuntimeError(box["e"])
+        return json.loads(box["v"]) if box.get("v") else None
+
     def command(self, name: str) -> None:
         self.call("EE.native.command", {"name": name})
 
@@ -296,6 +318,53 @@ def open_external(uri: str) -> None:
 
 
 # ====================================================================== the model: state + bridge commands
+class AppRemoteHost:
+    """What the phone link needs from the app: the page (snapshot, commands) and the boards. Called from the link's
+    threads; everything that touches GTK or the page is done on the main loop."""
+
+    def __init__(self, model: "AppModel") -> None:
+        self.model = model
+
+    def snapshot(self) -> Optional[str]:
+        return self.model.web.eval_json("return JSON.stringify(EE.remote ? EE.remote.snapshot() : null);", 20)
+
+    def page_command(self, name: str, args: dict) -> dict:
+        c = json.dumps({"name": name, "args": args})
+        r = self.model.web.eval_json(
+            f"const c = {c};\n"
+            "try { return JSON.stringify({ ok: await EE.remote.handle(c) }); }\n"
+            "catch (e) { return JSON.stringify({ error: (e && e.message) || String(e) }); }")
+        if not isinstance(r, dict) or "error" in r:
+            raise CommandError((r or {}).get("error") if isinstance(r, dict) else "The page did not answer.")
+        return r.get("ok") if isinstance(r.get("ok"), dict) else {"ok": True}
+
+    def boards(self) -> dict:
+        m = self.model
+        return m._on_main_wait(lambda: {  # noqa: SLF001
+            "boards": [{"id": b.id, "title": b.title, "updatedAt": b.updated_at * 1000, "confidential": b.confidential} for b in m.boards],
+            "current": m.current_id or ""})
+
+    def open_board(self, board_id: str) -> bool:
+        m = self.model
+        if not any(b.id == board_id for b in m.boards):
+            raise CommandError("No such board.")
+        on_main(m.open, board_id)
+        for _ in range(40):
+            if m.current_id == board_id:
+                return True
+            time.sleep(0.05)
+        return m.current_id == board_id
+
+    def new_board(self) -> None:
+        on_main(self.model.new_board)
+
+    def paper_path(self, file: str) -> Optional[Path]:
+        return self.model.store.paper_path(file)
+
+    def changed(self) -> None:
+        on_main(self.model.remote_changed)
+
+
 class AppModel:
     def __init__(self, web: WebController, store: BoardStore, runner: PythonRunner, support: Path,
                  project_root: Optional[str], self_test: Optional[SelfTestOptions]) -> None:
@@ -314,6 +383,16 @@ class AppModel:
         self._pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="bridge")
         self._state_path = support / "state.json"
         web.model = self
+        # the phone link: off until turned on (a self test turns it on itself, and never remembers it). EE_REMOTE=1
+        # (development): on for this run, never remembered, the pairing code printed to stderr
+        dev = os.environ.get("EE_REMOTE") == "1"
+        self._remote_persist = self_test is None and not dev
+        self.remote = RemoteServer(support, web.web_root, AppRemoteHost(self))
+        self.remote_enabled = dev or (self._remote_persist and self._state().get("remoteEnabled") is True)
+        self.phone_window: Optional["PhoneLinkWindow"] = None
+        self._probe: Optional[RemoteProbe] = None
+        if self.remote_enabled:
+            threading.Thread(target=self.remote.start, name="phone-link-start", daemon=True).start()
 
     @property
     def config(self) -> AppConfig:
@@ -348,6 +427,29 @@ class AppModel:
 
     def new_board(self) -> None:
         self.web.call("EE.native.newBoard")
+
+    # ---- the phone link
+    def set_remote_enabled(self, on: bool) -> None:
+        """Turn the phone link on or off (any thread); the certificate and the network work happen off the main loop."""
+        if on == self.remote_enabled:
+            return
+        self.remote_enabled = on
+        if self._remote_persist:
+            self._set_state("remoteEnabled", on)
+        threading.Thread(target=self.remote.start if on else self.remote.stop, name="phone-link-toggle", daemon=True).start()
+        on_main(self.remote_changed)
+
+    def remote_changed(self) -> None:
+        """Phones came or went, a phone paired, or the link started or stopped (main thread)."""
+        self.web.call("EE.native.remote", {"clients": self.remote.clients})
+        if self.phone_window:
+            self.phone_window.refresh()
+
+    def open_phone_link(self) -> None:
+        if self.phone_window is None:
+            app = self.window.get_application() if self.window else None
+            self.phone_window = PhoneLinkWindow(app, self)
+        self.phone_window.present()
 
     def refresh_boards(self) -> None:
         self.boards = self.store.list()
@@ -454,6 +556,9 @@ class AppModel:
     def shutdown(self) -> None:
         for h in list(self._chats.values()):
             h.cancel()
+        if self._probe:
+            self._probe.close()
+        self.remote.stop()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     # ---- bridge
@@ -605,6 +710,13 @@ class AppModel:
             level = body.get("level")
             level = float(level) if isinstance(level, (int, float)) and not isinstance(level, bool) else None
             return {"zoom": self._on_main_wait(lambda: self.zoom(s("dir") or "reset", level))}
+
+        if cmd == "remoteSend":  # the board's state or a patch, for the paired phones watching
+            self.remote.broadcast(s("json"))
+            return {"ok": True}
+
+        if cmd == "remoteStatus":
+            return {"clients": self.remote.clients, "running": self.remote.running}
 
         if cmd == "llmSources":  # the picker under the status button: every source .env knows about
             return self.llm_sources()
@@ -764,6 +876,41 @@ class AppModel:
         threading.Thread(target=run, name=f"chat-{chat_id}", daemon=True).start()
 
     # ---- self test
+    def remote_probe(self, action: str, body: dict) -> Any:
+        if action == "start":
+            self.set_remote_enabled(True)
+            for _ in range(400):  # the first start makes the certificate
+                if self.remote.port or self.remote.problem:
+                    break
+                time.sleep(0.05)
+            if not self.remote.port:
+                raise RuntimeError(self.remote.problem or "The phone link did not start.")
+            p = RemoteProbe(self.remote.port, self.remote.fingerprint)
+            self._probe = p
+            r = p.pair(self.remote.code)
+            p.open()
+            r["port"] = self.remote.port
+            r["pairingURL"] = self.remote.pairing_url or ""
+            return r
+        if action == "cmd":
+            if not self._probe:
+                raise RuntimeError("Not started.")
+            status, obj = self._probe.request("POST", "v1/cmd", {"name": str(body.get("name") or ""),
+                                                                  "args": body.get("args") if isinstance(body.get("args"), dict) else {}})
+            return {"status": status, "result": obj}
+        if action == "events":
+            return {"events": self._probe.take() if self._probe else [], "clients": self.remote.clients}
+        if action == "stop":
+            if self._probe:
+                self._probe.close()
+            self._probe = None
+            for d in self.remote.devices:  # only the probe's own pairing
+                if d.name == "self test":
+                    self.remote.forget(d.id)
+            self.set_remote_enabled(False)
+            return {"ok": True}
+        raise ValueError(f"Unknown probe action {action}")
+
     def handle_self_test(self, body: dict) -> Any:
         event = body.get("event") if isinstance(body.get("event"), str) else ""
         out = self.self_test.out_dir if self.self_test else Path(GLib.get_tmp_dir()) / "ee-selftest"
@@ -792,6 +939,8 @@ class AppModel:
             return {"ok": True}
         if event == "reload":
             return {"board": self.store.load(str(body.get("id") or "")).decode("utf-8")}
+        if event == "remoteProbe":  # act as a paired phone over loopback
+            return self.remote_probe(str(body.get("action") or ""), body)
         if event == "finish":
             (out / "report.json").write_text(str(body.get("report") or "{}"), encoding="utf-8")
             if self.self_test and not self.self_test.keep_open:
@@ -842,6 +991,7 @@ def rel_time(ts: float) -> str:
 
 # ====================================================================== the window
 CSS = """
+.ee-qr { background: white; border-radius: 8px; padding: 8px; }
 .ee-sidebar { background-color: #1f2823; }
 .ee-sidebar list { background: transparent; }
 .ee-sidebar row { padding: 6px 10px; border-radius: 8px; margin: 1px 6px; }
@@ -856,7 +1006,7 @@ SHORTCUTS = [  # (accelerator, app action)
     ("<Control>n", "new-board"), ("<Control>o", "open-pdf"), ("<Control>bracketleft", "close-last"), ("<Control><Shift>BackSpace", "close-all"),
     ("<Control><Shift>m", "map"), ("<Control><Shift>s", "summary"), ("<Control><Shift>k", "lessons"), ("<Control><Shift>r", "recap"),
     ("<Control><Shift>p", "reader"), ("<Control><Alt>bracketright", "reader-next"), ("<Control><Alt>bracketleft", "reader-prev"),
-    ("<Control><Alt>p", "confidential"),
+    ("<Control><Alt>p", "confidential"), ("<Control><Alt>i", "phone-link"),
     ("<Control><Alt>m", "matrix"), ("<Control>l", "focus"),
     ("<Control><Shift>l", "levelset"), ("<Control><Alt>l", "profile"), ("<Control>equal", "pane-in"), ("<Control>plus", "pane-in"),
     ("<Control>minus", "pane-out"), ("<Control>0", "pane-reset"), ("<Control><Alt>equal", "zoom-in"), ("<Control><Alt>plus", "zoom-in"),
@@ -1100,6 +1250,153 @@ class MainWindow(Adw.ApplicationWindow):
 
 
 # ====================================================================== the application
+# ====================================================================== the phone link window
+def qr_texture(text: str) -> Optional[Gdk.Texture]:
+    """The QR code for the pairing link, drawn crisp (whole pixels per module); None without python3-qrcode."""
+    try:
+        import qrcode  # noqa: PLC0415 - optional: Ubuntu's python3-qrcode
+    except ImportError:
+        return None
+    q = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=4, box_size=1)
+    q.add_data(text)
+    q.make(fit=True)
+    m = q.get_matrix()  # rows of booleans, quiet zone included
+    n = len(m)
+    scale = max(2, 200 // n)
+    size = n * scale
+    rows = bytearray()
+    for row in m:
+        line = b"".join((b"\x00\x00\x00" if cell else b"\xff\xff\xff") * scale for cell in row)
+        rows += line * scale
+    return Gdk.MemoryTexture.new(size, size, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(bytes(rows)), size * 3)
+
+
+class PhoneLinkWindow(Adw.Window):
+    """Board > Phone Link...: turn the link on, pair a phone by scanning the QR code with its camera, see and forget phones.
+    Mirrors macos/Sources/EquationExplainer/PhoneLinkView.swift."""
+
+    def __init__(self, app: Optional[Gtk.Application], model: AppModel) -> None:
+        super().__init__(title="Phone Link", resizable=False)
+        if app:
+            self.set_application(app)
+        if model.window:
+            self.set_transient_for(model.window)
+        self.model = model
+        self.set_default_size(580, -1)
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=12, margin_bottom=20,
+                           margin_start=20, margin_end=20)
+        view.set_content(self.box)
+        self.set_content(view)
+        self._tick = GLib.timeout_add_seconds(30, self._on_tick)
+        self.connect("close-request", self._on_close)
+        self.refresh()
+
+    def _on_tick(self) -> bool:
+        self.refresh()
+        return True
+
+    def _on_close(self, *_a) -> bool:
+        GLib.source_remove(self._tick)
+        self.model.phone_window = None
+        return False
+
+    @staticmethod
+    def _label(text: str, *classes: str, selectable: bool = False, wrap: bool = True) -> Gtk.Label:
+        lab = Gtk.Label(label=text, xalign=0, wrap=wrap, selectable=selectable)
+        lab.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        for c in classes:
+            lab.add_css_class(c)
+        return lab
+
+    def refresh(self) -> None:  # noqa: C901 - the whole window, top to bottom
+        r = self.model.remote
+        while (child := self.box.get_first_child()) is not None:
+            self.box.remove(child)
+
+        top = Gtk.Box(spacing=12)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+        text.append(self._label("Let my phone use this board", "heading"))
+        text.append(self._label("Only phones on this computer's Wi-Fi or local network can connect, over an encrypted link, "
+                                "and only once paired.", "caption", "dim-label"))
+        top.append(text)
+        sw = Gtk.Switch(active=self.model.remote_enabled, valign=Gtk.Align.CENTER)
+        sw.connect("notify::active", lambda w, _p: self.model.set_remote_enabled(w.get_active()))
+        top.append(sw)
+        self.box.append(top)
+
+        if r.problem:
+            self.box.append(self._label("⚠ " + r.problem, "warning"))
+
+        url = r.pairing_url if self.model.remote_enabled and r.running else None
+        if url:
+            r.refresh_code()
+            url = r.pairing_url
+            row = Gtk.Box(spacing=20)
+            texture = qr_texture(url)
+            if texture:
+                frame = Gtk.Box(css_classes=["ee-qr"])
+                pic = Gtk.Picture.new_for_paintable(texture)
+                pic.set_can_shrink(False)
+                frame.append(pic)
+                row.append(frame)
+            steps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True)
+            steps.append(self._label("Pair a phone", "heading"))
+            steps.append(self._label("1. Install the Blackboard app on the phone (see ios/README.md)."))
+            if texture:
+                steps.append(self._label("2. Point the phone's Camera at this code and tap the link."))
+                steps.append(self._label("Or, in the app, pick this computer and type the code:", "dim-label"))
+            else:
+                steps.append(self._label("2. In the app, pick this computer and type the code:"))
+            code_row = Gtk.Box(spacing=10)
+            code_row.append(self._label(r.code, "title-1", "monospace", selectable=True, wrap=False))
+            new = Gtk.Button(label="New Code", valign=Gtk.Align.CENTER)
+            new.connect("clicked", lambda *_: r.new_code())
+            code_row.append(new)
+            steps.append(code_row)
+            steps.append(self._label("The code works once and lasts 10 minutes.", "caption", "dim-label"))
+            if not texture:
+                steps.append(self._label("For a QR code to scan instead, install python3-qrcode (make run offers to).",
+                                         "caption", "dim-label"))
+            row.append(steps)
+            self.box.append(row)
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            info.append(self._label(f"{r.computer_name} · {r.local_host_name} · port {r.port}", "caption", "dim-label", selectable=True))
+            if r.addresses:
+                info.append(self._label(f"In Safari instead: https://{r.addresses[0]}:{r.port}/m (accept the certificate warning once)",
+                                        "caption", "dim-label", selectable=True))
+            info.append(self._label(f"Certificate {r.fingerprint[:16]}…", "caption", "monospace", "dim-label", selectable=True))
+            self.box.append(info)
+            n = r.clients
+            self.box.append(self._label("No phone connected" if n == 0 else "1 phone connected" if n == 1 else f"{n} phones connected",
+                                        "success" if n else "dim-label"))
+        elif self.model.remote_enabled and not r.problem:
+            starting = Gtk.Box(spacing=8)
+            starting.append(Gtk.Spinner(spinning=True))
+            starting.append(self._label("Starting…", "dim-label"))
+            self.box.append(starting)
+
+        self.box.append(Gtk.Separator())
+        self.box.append(self._label("Paired phones", "heading"))
+        if not r.devices:
+            self.box.append(self._label("None yet.", "dim-label"))
+        for d in r.devices:
+            row = Gtk.Box(spacing=10)
+            row.append(Gtk.Image.new_from_icon_name("phone-symbolic"))
+            who = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            who.append(self._label(d.name))
+            seen = "paired " + rel_time(d.pairedAt.timestamp())
+            if d.lastSeen:
+                seen += " · seen " + rel_time(d.lastSeen.timestamp())
+            who.append(self._label(seen, "caption", "dim-label"))
+            row.append(who)
+            forget = Gtk.Button(label="Forget", valign=Gtk.Align.CENTER)
+            forget.connect("clicked", lambda _b, i=d.id: r.forget(i))
+            row.append(forget)
+            self.box.append(row)
+
+
 class EEApplication(Adw.Application):
     def __init__(self, self_test: Optional[SelfTestOptions]) -> None:
         flags = Gio.ApplicationFlags.NON_UNIQUE if self_test else Gio.ApplicationFlags.DEFAULT_FLAGS
@@ -1117,7 +1414,7 @@ class EEApplication(Adw.Application):
             [("Read the Paper Passage by Passage", "reader"), ("Next Passage", "reader-next"), ("Previous Passage", "reader-prev")],
             [("Insert Matrix…", "matrix"), ("Write on the Board", "focus")],
             [("Level-Set Now", "levelset"), ("Where I Stand & My Notes", "profile")],
-            [("Confidential Board (LM Studio Only)", "confidential"), ("Model & Runtime…", "config"), ("Open .env", "open-env"), ("Reveal Boards Folder", "reveal-boards")],
+            [("Confidential Board (LM Studio Only)", "confidential"), ("Phone Link…", "phone-link"), ("Model & Runtime…", "config"), ("Open .env", "open-env"), ("Reveal Boards Folder", "reveal-boards")],
             [("Larger Text in This Pane", "pane-in"), ("Smaller Text in This Pane", "pane-out"), ("Default Size for This Pane", "pane-reset")],
             [("Zoom Window In", "zoom-in"), ("Zoom Window Out", "zoom-out"), ("Window at Actual Size", "zoom-reset")],
             [("Quit", "quit")],
@@ -1151,6 +1448,7 @@ class EEApplication(Adw.Application):
                            ("confidential", "confidential"), ("pane-in", "paneIn"), ("pane-out", "paneOut"), ("pane-reset", "paneReset")):
             act(name, cmd(page))
         act("open-env", lambda: m() and m().open_env())
+        act("phone-link", lambda: m() and m().open_phone_link())
         act("reveal-boards", lambda: m() and m().reveal_boards_folder())
         act("zoom-in", lambda: m() and m().zoom("in"))
         act("zoom-out", lambda: m() and m().zoom("out"))

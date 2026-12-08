@@ -6,6 +6,8 @@
 #     that for unprivileged programs (kernel.apparmor_restrict_unprivileged_userns=1) unless an AppArmor profile
 #     grants it. With your yes at the prompt it sets kernel.apparmor_restrict_unprivileged_userns=0 through
 #     sudo, persisted in /etc/sysctl.d so it survives reboots (one time).
+#  3. optional: python3-qrcode, for the QR code in Board > Phone Link... (asked once; a "no" is remembered, and
+#     without it phones pair by typing the code)
 # Every step is a no-op once done, so the usual cost is a few milliseconds.
 #   usage: linux/scripts/setup.sh [--check]      --check only reports (exit 0 ready, 2 not), never changes anything
 #   EE_SKIP_SETUP=1 skips it entirely.
@@ -79,5 +81,20 @@ if ! bwrap_works; then
     | sudo tee "$SYSCTL_FILE" >/dev/null && sudo sysctl -q -p "$SYSCTL_FILE" || { say "could not apply it"; exit 2; }
   bwrap_works || { say "applied, but bubblewrap still cannot create a user namespace; WebKit would crash at start"; exit 2; }
   say "WebKit's sandbox works now."
+fi
+
+# ---- 3. optional: the phone link's QR code ---------------------------------------------------------------
+DATA_DIR="${EE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/EquationExplainer}"
+DECLINED="$DATA_DIR/.no-qrcode"
+if [ $CHECK = 0 ] && [ ! -e "$DECLINED" ] && ! python3 -c "import qrcode" 2>/dev/null \
+   && command -v apt-get >/dev/null && [ -t 0 ] && [ -t 1 ]; then
+  say "optional: python3-qrcode draws the QR code a phone scans to pair in Board > Phone Link…"
+  say "(without it, the phone pairs by picking this computer and typing a 6-digit code)"
+  read -r -p "[equation-explainer setup] Install python3-qrcode with sudo? [y/N] " answer
+  case "$answer" in
+    y|Y|yes|YES) sudo apt-get install -y python3-qrcode || say "apt-get failed; the app runs without the QR code" ;;
+    *) mkdir -p "$DATA_DIR" && : > "$DECLINED"
+       say "skipped; not asked again (delete $DECLINED to be asked). Install it any time: sudo apt install python3-qrcode" ;;
+  esac
 fi
 exit 0

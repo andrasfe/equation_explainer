@@ -795,7 +795,7 @@ EE.selfTest = async function selfTest(opts = {}) {
   });
 
   await step('phone link: a paired phone sees the board, types live, swipes panes, asks about a highlight', async () => {
-    if (!B.isNative || EE.util.IS_MAC === false) return { skipped: 'the phone link is in the Mac app' };
+    if (!B.isNative) return { skipped: 'the phone link is in the native apps' };
     const probe = (action, extra = {}) => B.call('selftest', { event: 'remoteProbe', action, ...extra });
     const events = [];
     const pull = async () => { const r = await probe('events'); events.push(...(r.events || [])); return r; };

@@ -34,6 +34,7 @@ class StubWeb:
         self.done: dict[str, dict] = {}
         self.failed: dict[str, str] = {}
         self.model = None
+        self.web_root = REPO / "shared" / "web"
         self.webview = None
 
     def call(self, function, arg=None):
@@ -257,7 +258,7 @@ def test_menu_and_shortcuts_parse():
     assert application.register(None)  # runs do_startup, which registers the actions
     named = {menu.get_item_link(i, "section").get_item_attribute_value(j, "action", None).get_string()
              for i in range(menu.get_n_items()) for j in range(menu.get_item_link(i, "section").get_n_items())}
-    assert {"app.recap", "app.reader", "app.reader-next", "app.reader-prev", "app.confidential",
+    assert {"app.recap", "app.reader", "app.reader-next", "app.reader-prev", "app.confidential", "app.phone-link",
             "app.pane-in", "app.pane-out", "app.pane-reset", "app.zoom-in", "app.zoom-out", "app.zoom-reset"} <= named
     missing = [a for a in named if not application.lookup_action(a.removeprefix("app."))]
     assert not missing, missing  # every menu item does something
@@ -268,3 +269,56 @@ def test_menu_and_shortcuts_parse():
     assert app.rel_time(time.time() - 600) == "10 min ago"
     st, rest = app.parse_args(["--selftest", "/tmp/x", "--selftest-keep-open", "--selftest-prompt", "p", "--foo"])
     assert st.keep_open and st.prompt == "p" and rest == ["--foo"]
+
+
+def test_phone_link_is_off_until_turned_on_and_remembers_it(model):
+    model.remote._avahi = None  # noqa: SLF001 - not announced on the real network from a test
+    assert model.remote_enabled is False
+    assert model.handle("remoteStatus", {}) == {"clients": 0, "running": False}
+    model.set_remote_enabled(True)
+    for _ in range(200):
+        if model.remote.running:
+            break
+        time.sleep(0.05)
+    assert model.handle("remoteStatus", {}) == {"clients": 0, "running": True}
+    assert json.loads((model.support / "state.json").read_text())["remoteEnabled"] is True
+    assert model.handle("remoteSend", {"json": '{"type":"patch"}'}) == {"ok": True}  # nobody watching: nothing to do
+    pump(0.2)
+    assert ("EE.native.remote", {"clients": 0}) in model.web.calls  # the page learns how many phones watch
+    model.set_remote_enabled(False)
+    for _ in range(100):
+        if not model.remote.running:
+            break
+        time.sleep(0.05)
+    assert model.handle("remoteStatus", {})["running"] is False
+    assert json.loads((model.support / "state.json").read_text())["remoteEnabled"] is False
+
+
+def test_qr_code_is_drawn_from_python3_qrcode(monkeypatch):
+    import types
+    calls = {}
+
+    class FakeQR:  # the slice of python3-qrcode's API the window uses
+        def __init__(self, error_correction, border, box_size):
+            calls["args"] = (error_correction, border, box_size)
+
+        def add_data(self, text):
+            calls["text"] = text
+
+        def make(self, fit):
+            calls["fit"] = fit
+
+        def get_matrix(self):
+            return [[(x + y) % 2 == 0 for x in range(25)] for y in range(25)]
+
+    fake = types.ModuleType("qrcode")
+    fake.QRCode = FakeQR
+    fake.constants = types.SimpleNamespace(ERROR_CORRECT_M="M")
+    monkeypatch.setitem(sys.modules, "qrcode", fake)
+    tex = app.qr_texture("eeboard://pair?code=123456")
+    assert calls == {"args": ("M", 4, 1), "text": "eeboard://pair?code=123456", "fit": True}
+    assert tex.get_width() == tex.get_height() == 25 * 8  # whole pixels per module: 200 // 25 = 8
+    png = tex.save_to_png_bytes().get_data()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    monkeypatch.setitem(sys.modules, "qrcode", None)  # not installed: no QR code, the window shows the code alone
+    assert app.qr_texture("x") is None

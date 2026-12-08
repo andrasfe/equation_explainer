@@ -36,6 +36,9 @@ developer account makes that a year.
 
 Or, in the app, pick the Mac from the list and type the 6-digit code from the same window.
 
+The Linux app pairs the same way: **Board ▸ Phone Link…** (`Ctrl+Alt+I`). The app calls it a Mac, but it is the
+computer you picked. The QR code there needs `python3-qrcode`; without it, type the code.
+
 The phone stays paired across restarts of either side. To unpair, use **Forget** in the Mac's window or **⋯ ▸
 Forget** in the app.
 
